@@ -1,0 +1,116 @@
+"""Repo-level invariants that are cheap to check and easy to break by accident."""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import json
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+# Last commit on main before the v2 refactor; commits after it must follow the commit rules.
+REFACTOR_FLOOR = "41f9be5"
+
+
+def tracked_files() -> list[str]:
+    out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout
+    return [p for p in out.decode("utf-8").split("\0") if p and (ROOT / p).exists()]
+
+
+def runtime_python_files() -> list[Path]:
+    return [ROOT / p for p in tracked_files() if p.startswith("Backend/") and p.endswith(".py")]
+
+
+def imported_modules(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            names.add(node.module)
+            names.update(f"{node.module}.{alias.name}" for alias in node.names)
+    return names
+
+
+def test_no_runtime_module_imports_the_old_gemini_sdk():
+    offenders = [
+        str(p.relative_to(ROOT))
+        for p in runtime_python_files()
+        if any(m == "google.generativeai" or m.startswith("google.generativeai.") for m in imported_modules(p))
+    ]
+    assert offenders == []
+
+
+RUNTIME_DENYLIST = {"playwright", "sentence-transformers", "datasets", "torch", "chromadb", "transformers"}
+
+
+def requirement_names(path: Path) -> set[str]:
+    names = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line or line.startswith("-"):
+            continue
+        names.add(re.split(r"[<>=!~\[; ]", line, maxsplit=1)[0].lower().replace("_", "-"))
+    return names
+
+
+def test_runtime_requirements_stay_lean():
+    assert requirement_names(ROOT / "requirements.txt") & RUNTIME_DENYLIST == set()
+
+
+COMPETITION_PATH = re.compile(
+    r"(^|/)(pipelines|submissions?|predictions?)(/|$)|\.(parquet|safetensors|pkl|npy|faiss)$", re.IGNORECASE
+)
+
+
+def test_no_competition_code_or_data_is_tracked():
+    assert [p for p in tracked_files() if COMPETITION_PATH.search(p)] == []
+
+
+def test_nothing_references_the_removed_pipelines_dir():
+    this_file = Path(__file__).resolve()
+    offenders = []
+    for rel in tracked_files():
+        path = ROOT / rel
+        if path.resolve() == this_file or rel.startswith((".claude/skills/", "tests/baseline/")):
+            continue
+        if path.suffix not in {".py", ".md", ".yml", ".yaml", ".toml", ".ts", ".tsx", ".js", ".json", ".txt"}:
+            continue
+        if "pipelines/" in path.read_text(encoding="utf-8", errors="replace"):
+            offenders.append(rel)
+    assert offenders == []
+
+
+def test_skills_lock_matches_tracked_skill_files():
+    lock = json.loads((ROOT / "skills-lock.json").read_text(encoding="utf-8"))["skills"]
+    tracked = {p for p in tracked_files() if p.startswith(".claude/skills/") and p.endswith("/SKILL.md")}
+    assert {entry["file"] for entry in lock.values()} == tracked
+    for name, entry in lock.items():
+        digest = hashlib.sha256((ROOT / entry["file"]).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        assert digest == entry["sha256"], f"{name}: SKILL.md changed, rerun scripts/update_skills_lock.py"
+
+
+def test_personal_writing_skill_is_not_tracked():
+    assert not [p for p in tracked_files() if "viet-van-tu-nhien" in p]
+
+
+def test_commits_carry_no_tool_attribution():
+    probe = subprocess.run(["git", "cat-file", "-e", REFACTOR_FLOOR], cwd=ROOT, capture_output=True)
+    if probe.returncode != 0:
+        pytest.fail(f"history before {REFACTOR_FLOOR} is missing; clone with full history (fetch-depth: 0)")
+    log = subprocess.run(
+        ["git", "log", f"{REFACTOR_FLOOR}..HEAD", "--format=%H%n%B%n--end--"],
+        cwd=ROOT,
+        capture_output=True,
+        check=True,
+        text=True,
+        encoding="utf-8",
+    ).stdout
+    bad = re.compile(r"co-authored-by:|generated with|\bclaude\b", re.IGNORECASE)
+    offenders = [block.split("\n", 1)[0] for block in log.split("--end--") if bad.search(block)]
+    assert offenders == []
