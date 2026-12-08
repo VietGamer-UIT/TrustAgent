@@ -134,8 +134,15 @@ def step_smoke_and_pip_check() -> None:
             # Production mode: proves the app starts with keys and enforces them.
             APP_ENV="production",
             TRUSTAGENT_API_KEYS=f"smoke:{smoke_key}",
-            # Explicit values win over a local .env, so the smoke test never calls Gemini.
+            # Explicit values win over the shell and a local .env: no Gemini call, and the shipped auth,
+            # routes and limits (a developer's ALLOW_INSECURE_DEV=true would stop a production start).
             TRUSTAGENT_LLM_EXTRACTION="false",
+            ALLOW_INSECURE_DEV="false",
+            ENABLE_LEGACY_DOCUMENT_FLOW="false",
+            RATE_LIMIT_PER_MINUTE="60",
+            MAX_REQUEST_BYTES="65536",
+            REQUEST_TIMEOUT_S="30",
+            Z3_TIMEOUT_MS="5000",
             PYTHONPATH="",
         )
         log = open(Path(tmp) / "server.log", "w+", encoding="utf-8")  # noqa: SIM115
