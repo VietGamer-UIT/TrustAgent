@@ -1,4 +1,4 @@
-"""Legal text access over `legal_data/` (in-memory, no vector DB)."""
+"""Keyword search over `legal_data/` for the legacy legal lookup (in-memory, no vector DB)."""
 
 from __future__ import annotations
 
@@ -41,9 +41,6 @@ class LegalRetriever:
             for p in doc.split("\n\n")
             if len(p.strip()) > 40
         ]
-
-    def get_legal_text(self, scenario_type: str) -> str:
-        return self._docs.get(scenario_type, "")
 
     def search(self, query: str, k: int = 4) -> list[tuple[str, str]]:
         """Keyword search over paragraphs. Returns [(source_file, paragraph)] best first."""

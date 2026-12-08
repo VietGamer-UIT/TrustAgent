@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import pytest
 
+from forensics.facts import ScenarioType
 from forensics.pipeline import AuditPipeline
+from forensics.report import DISCLAIMER
 from forensics.semantic.money import find_amounts
-from forensics.semantic.parser import KeywordParser, explain_result
-from forensics.semantic.schemas import ScenarioType
+from forensics.semantic.parser import KeywordParser, extract_contract_penalty
 from tests.conftest import make_settings
 
 KP = KeywordParser()
@@ -47,23 +48,44 @@ def test_contract_wording_does_not_hide_other_scenarios(text, scenario):
 def test_penalty_above_8_percent_is_a_violation(pipeline, text):
     out = pipeline.run(text)
     assert out.scenario == "vn_contract_penalty"
-    assert out.z3_status == "UNSAT"
+    assert out.status == "violation"
     assert "Điều 301" in out.explanation
 
 
-def test_penalty_within_cap_is_compliant(pipeline):
+def test_penalty_within_cap_of_the_whole_contract_is_compliant(pipeline):
+    out = pipeline.run("Hợp đồng mua bán trị giá 500 triệu, phạt 40 triệu nếu vi phạm toàn bộ hợp đồng")
+    assert out.status == "compliant" and out.is_compliant
+
+
+def test_penalty_below_8_percent_of_the_contract_needs_the_breached_part(pipeline):
+    # Article 301 caps the penalty at 8% of the breached part, which can be smaller than the contract.
     out = pipeline.run("Hợp đồng mua bán trị giá 500 triệu, phạt vi phạm 40 triệu")
-    assert out.z3_status == "SAT" and out.is_compliant
+    assert out.status == "needs_review"
+    assert [m["fact"] for m in out.missing_facts] == ["breached_value_vnd"]
+
+
+@pytest.mark.parametrize(
+    ("text", "status"),
+    [
+        ("Hợp đồng trị giá 1 tỷ, phạt 8% giá trị phần nghĩa vụ bị vi phạm", "compliant"),
+        ("Hợp đồng trị giá 1 tỷ, phạt 10% giá trị phần nghĩa vụ hợp đồng bị vi phạm", "violation"),
+        ("Hợp đồng trị giá 1 tỷ, phần nghĩa vụ bị vi phạm trị giá 200 triệu, phạt 20 triệu", "violation"),
+        ("Hợp đồng trị giá 1 tỷ, phần nghĩa vụ bị vi phạm trị giá 500 triệu, phạt 20 triệu", "compliant"),
+    ],
+)
+def test_penalty_measured_against_the_breached_part(pipeline, text, status):
+    assert pipeline.run(text).status == status
 
 
 def test_missing_contract_value_is_never_compliant(pipeline):
-    out = pipeline.run("Hợp đồng có điều khoản phạt 60 triệu đồng")
-    assert not out.is_compliant
+    out = pipeline.run("Hợp đồng có điều khoản phạt 6 triệu đồng")
+    assert out.status == "needs_review"
 
 
-def test_unknown_status_is_not_reported_as_violation():
-    text = explain_result("Hợp đồng x", "UNKNOWN", [], scenario="vn_contract_penalty")
-    assert "VI PHẠM" not in text and "CHẶN" not in text
+def test_needs_review_is_not_reported_as_violation(pipeline):
+    out = pipeline.run("Hợp đồng có điều khoản phạt 6 triệu đồng")
+    assert "VI PHẠM" not in out.explanation
+    assert out.explanation.endswith(DISCLAIMER)
 
 
 @pytest.mark.parametrize(
@@ -77,11 +99,6 @@ def test_unknown_status_is_not_reported_as_violation():
 )
 def test_absurd_numbers_do_not_crash(pipeline, text):
     pipeline.run(text)
-
-
-def test_bond_amount_uses_thousands_separator():
-    assert KP.parse_vn_bond("Phát hành trái phiếu 1.000 tỷ").issuance_amount_billion_vnd == 1000
-    assert KP.parse_vn_bond("Phát hành trái phiếu 500 triệu").issuance_amount_billion_vnd == 0.5
 
 
 @pytest.mark.parametrize(
@@ -100,7 +117,7 @@ def test_bond_amount_uses_thousands_separator():
 def test_contract_penalties_over_the_cap_are_caught(pipeline, text):
     out = pipeline.run(text)
     assert out.scenario == "vn_contract_penalty"
-    assert out.z3_status == "UNSAT"
+    assert out.status == "violation"
 
 
 @pytest.mark.parametrize(
@@ -108,15 +125,18 @@ def test_contract_penalties_over_the_cap_are_caught(pipeline, text):
     [
         "Hợp đồng phạt 5% giá trị hợp đồng 500 triệu.",
         "Hợp đồng phạt 5% trên tổng giá trị 500 triệu.",
-        "Hợp đồng không phạt vi phạm, trị giá 500 triệu.",
         "Hợp đồng trị giá 2 tỷ 500 triệu, phạt 190 triệu",
         "Hợp đồng trị giá 500.000.000đ, phạt 30 tr",
     ],
 )
-def test_contract_penalties_within_the_cap_pass(pipeline, text):
+def test_contract_penalties_within_8_percent_of_the_contract_are_not_violations(pipeline, text):
     out = pipeline.run(text)
     assert out.scenario == "vn_contract_penalty"
-    assert out.z3_status == "SAT", out.violations
+    assert out.status == "needs_review", out.violations
+
+
+def test_a_contract_without_penalty_is_compliant(pipeline):
+    assert pipeline.run("Hợp đồng không phạt vi phạm, trị giá 500 triệu.").status == "compliant"
 
 
 @pytest.mark.parametrize(
@@ -139,11 +159,6 @@ def test_money_amounts(raw, vnd):
     assert [a.vnd for a in find_amounts(raw)] == [vnd]
 
 
-def test_tax_amounts_use_the_shared_money_parser():
-    assert KP.parse_vn_tax_mgmt("Doanh nghiệp hoàn thuế 1,5 tỷ").refund_amount_million_vnd == 1500
-    assert KP.parse_vn_tax_mgmt("Công ty nợ thuế 2.000.000.000 đồng").tax_debt_million_vnd == 2000
-
-
 @pytest.mark.parametrize(
     "text",
     [
@@ -161,7 +176,7 @@ def test_tax_amounts_use_the_shared_money_parser():
 def test_any_penalty_clause_over_the_cap_is_caught(pipeline, text):
     out = pipeline.run(text)
     assert out.scenario == "vn_contract_penalty"
-    assert out.z3_status == "UNSAT"
+    assert out.status == "violation"
 
 
 @pytest.mark.parametrize(
@@ -224,8 +239,6 @@ def test_compound_amounts_do_not_merge_across_va():
     assert [a.vnd for a in find_amounts("1 tỷ và 300 triệu")] == [10**9, 300 * 10**6]
 
 
-def test_tax_amounts_anchor_on_the_right_keyword():
-    tax = KP.parse_vn_tax_mgmt("Công ty hoàn thành kê khai thuế, đề nghị hoàn thuế 2 tỷ")
-    assert tax.refund_amount_million_vnd == 2000
-    tax = KP.parse_vn_tax_mgmt("Đề nghị hoàn thuế 500 triệu, nợ thuế 200 triệu")
-    assert tax.refund_amount_million_vnd == 500 and tax.tax_debt_million_vnd == 200
+def test_contract_value_and_penalty_are_exact_integers():
+    facts = extract_contract_penalty("hợp đồng trị giá 2 tỷ 500 triệu, phạt 190 triệu")
+    assert (facts.contract_value_vnd, facts.penalty_vnd) == (2_500_000_000, 190_000_000)

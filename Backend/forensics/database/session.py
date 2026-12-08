@@ -7,7 +7,7 @@ from collections.abc import AsyncGenerator
 from sqlalchemy import inspect
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from forensics.database.models import Base
+from forensics.database.models import AuditLog, Base
 
 
 def normalize_db_url(url: str) -> str:
@@ -29,10 +29,11 @@ class Database:
         async with self.engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
             columns = await conn.run_sync(lambda c: {col["name"] for col in inspect(c).get_columns("audit_logs")})
-        if "tenant_id" not in columns:
-            # An audit_logs table from before tenant isolation: its rows have no owner and unredacted input.
+        missing = set(AuditLog.__table__.columns.keys()) - columns
+        if missing:
+            # An audit_logs table from an older version (no tenant owner, unredacted input, old result shape).
             raise RuntimeError(
-                "audit_logs has no tenant_id column (created by an older version). "
+                f"audit_logs lacks columns {sorted(missing)} (created by an older version). "
                 "Delete the old database (or `docker compose down -v`) and start again."
             )
 

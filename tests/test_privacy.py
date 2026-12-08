@@ -124,8 +124,8 @@ def test_redaction_does_not_change_the_detected_scenario(text):
 
 @pytest.mark.parametrize("placeholder", PLACEHOLDERS)
 def test_placeholders_trigger_no_scenario(placeholder):
+    from forensics.facts import ScenarioType
     from forensics.semantic.parser import KeywordParser
-    from forensics.semantic.schemas import ScenarioType
 
     assert KeywordParser().detect_scenario(f"Nội dung {placeholder} khác") == ScenarioType.UNKNOWN
 
