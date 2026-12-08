@@ -52,10 +52,11 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: Frontend/package-lock.json
-      - run: npm ci --no-audit --no-fund
-      - run: npm run build
-        env:
-          BACKEND_URL: http://127.0.0.1:9
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      # npm ci, a build with sentinel secrets, a scan of the client bundle for them, and the UI end-to-end test.
+      - run: python ../scripts/verify.py --frontend-only
       - name: npm audit (warning only)
         continue-on-error: true
         run: npm audit --omit=dev --audit-level=high

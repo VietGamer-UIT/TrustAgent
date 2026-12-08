@@ -1,7 +1,8 @@
 """Single entry point for "is the repo shippable?". Exit code 0 only if no step failed.
 
-Usage: python scripts/verify.py [--fast]
-  --fast  skip the clean-venv smoke test, docker and frontend steps (for quick local loops).
+Usage: python scripts/verify.py [--fast | --frontend-only]
+  --fast           skip the clean-venv smoke test, docker and frontend steps (for quick local loops).
+  --frontend-only  only build the frontend, scan the client bundle and run the UI end-to-end test (CI).
 
 A step whose tool is missing prints "SKIPPED: <reason>" in the summary instead of passing silently.
 """
@@ -298,13 +299,21 @@ def _frontend_e2e(npm: str, fe: Path, password: str) -> None:
             == 413,
         }
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=20)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        _stop_tree(proc)
     failed = [name for name, ok in checks.items() if not ok]
     record("frontend e2e", "FAIL" if failed else "PASS", "; ".join(failed))
+
+
+def _stop_tree(proc: subprocess.Popen) -> None:
+    """Stop npm and the `next start` it spawned; on Windows terminating npm.cmd alone orphans node."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+    else:
+        proc.terminate()
+    try:
+        proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        proc.kill()
 
 
 def _wait_for(url: str, seconds: int = 60) -> bool:
@@ -328,6 +337,9 @@ def _browser_files(next_dir: Path):
 
 def main() -> int:
     fast = "--fast" in sys.argv
+    if "--frontend-only" in sys.argv:
+        step_frontend()
+        return _summary()
     step_ruff()
     step_pytest()
     step_golden()
@@ -343,7 +355,10 @@ def main() -> int:
     else:
         step_docker()
         step_frontend()
+    return _summary()
 
+
+def _summary() -> int:
     print("== verify summary ==")
     for name, outcome in results:
         print(f"{outcome:8} {name}")
