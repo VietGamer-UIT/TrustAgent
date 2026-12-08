@@ -194,7 +194,8 @@ def step_scan() -> None:
         data = path.read_bytes()
         if b"\0" in data[:8000]:
             continue
-        text = data.decode("utf-8", errors="replace")
+        # Normalise CRLF so a Windows checkout sees the same trailing whitespace as Linux CI.
+        text = data.decode("utf-8", errors="replace").replace("\r\n", "\n")
         for name, pattern in SECRET_PATTERNS.items():
             if pattern.search(text):
                 problems.append(f"{rel}: possible {name}")
