@@ -1,4 +1,4 @@
-﻿"""
+"""
 TrustAgent — Z3 Solver Wrapper
 
 The TrustAgentSolver is the central component of the Symbolic Layer.
@@ -17,18 +17,21 @@ Key Design Decisions:
 
 from __future__ import annotations
 
+import logging
 import time
 from typing import Any
 
 from z3 import Solver, sat, unsat
 
 from .models import (
+    RuleSeverity,
+    RuleViolation,
     VerificationResult,
     VerificationStatus,
-    RuleViolation,
-    RuleSeverity,
 )
 from .rules.base_rule import BusinessRule
+
+logger = logging.getLogger(__name__)
 
 
 class TrustAgentSolver:
@@ -68,10 +71,7 @@ class TrustAgentSolver:
             ValueError: If a rule with the same name is already registered
         """
         if rule.name in self._rules:
-            raise ValueError(
-                f"Rule '{rule.name}' is already registered. "
-                f"Use unregister_rule() first to replace it."
-            )
+            raise ValueError(f"Rule '{rule.name}' is already registered. Use unregister_rule() first to replace it.")
         self._rules[rule.name] = rule
 
     def unregister_rule(self, rule_name: str) -> None:
@@ -109,11 +109,7 @@ class TrustAgentSolver:
 
         # Determine which rules to check
         if rule_names:
-            rules_to_check = {
-                name: self._rules[name]
-                for name in rule_names
-                if name in self._rules
-            }
+            rules_to_check = {name: self._rules[name] for name in rule_names if name in self._rules}
             missing = set(rule_names) - set(rules_to_check.keys())
             if missing:
                 raise ValueError(f"Unknown rules: {missing}")
@@ -121,98 +117,47 @@ class TrustAgentSolver:
             rules_to_check = self._rules
 
         if not rules_to_check:
-            return VerificationResult(
-                status=VerificationStatus.SAT,
-                is_compliant=True,
-                rules_checked=[],
-                verification_time_ms=0.0,
-                raw_input=data,
-                explanation="No rules registered to check.",
-            )
+            return VerificationResult(status=VerificationStatus.UNKNOWN, is_compliant=False)
 
-        # Verify each rule independently
         violations: list[RuleViolation] = []
         rules_checked: list[str] = []
-        z3_model_str: str | None = None
+        undetermined = False
 
         for rule_name, rule in rules_to_check.items():
             rules_checked.append(rule_name)
-
-            # Create a FRESH solver for each rule (isolation)
-            z3_solver = Solver()
+            z3_solver = Solver()  # fresh solver per rule: no state leaks between rules
             z3_solver.set("timeout", self._timeout_ms)
-
             try:
-                # Let the rule encode its constraints + bind data
-                # Pass dynamic_thresholds from RAG (None = use rule's own defaults)
                 rule.encode(z3_solver, data, dynamic_thresholds)
-
-                # Ask Z3: "Can all constraints be satisfied simultaneously?"
                 result = z3_solver.check()
-
-                if result == unsat:
-                    # UNSAT = The data contradicts the rule → VIOLATION
-                    violations.append(
-                        RuleViolation(
-                            rule_name=rule.name,
-                            rule_description=rule.description,
-                            severity=RuleSeverity(rule.severity),
-                            violation_detail=rule.get_violation_detail(data),
-                            legal_reference=rule.legal_reference,
-                        )
-                    )
-                elif result == sat:
-                    # SAT = Data is consistent with the rule → COMPLIANT
-                    model = z3_solver.model()
-                    z3_model_str = str(model)
-
-            except Exception as e:
-                # Z3 error or encoding error → treat as UNKNOWN
+            except Exception:
+                logger.exception("Z3 encoding failed for rule %s", rule_name)
+                undetermined = True
+                continue
+            if result == unsat:
                 violations.append(
                     RuleViolation(
                         rule_name=rule.name,
                         rule_description=rule.description,
-                        severity=RuleSeverity.WARNING,
-                        violation_detail=f"Verification error: {str(e)}",
+                        severity=RuleSeverity(rule.severity),
+                        violation_detail=rule.get_violation_detail(data),
                         legal_reference=rule.legal_reference,
                     )
                 )
+            elif result != sat:  # z3 "unknown", e.g. timeout: never report it as compliant
+                undetermined = True
 
-        # Calculate timing
         elapsed_ms = (time.perf_counter() - start_time) * 1000
-
-        # Determine overall status
-        has_violations = len(violations) > 0
-        status = VerificationStatus.UNSAT if has_violations else VerificationStatus.SAT
-
-        # Build explanation
-        if has_violations:
-            violation_summaries = [v.violation_detail for v in violations]
-            explanation = (
-                f"❌ BLOCKED: {len(violations)} rule violation(s) detected. "
-                + " | ".join(violation_summaries)
-            )
+        if violations:
+            status = VerificationStatus.UNSAT
+        elif undetermined:
+            status = VerificationStatus.UNKNOWN
         else:
-            explanation = (
-                f"✅ APPROVED: Transaction passes all {len(rules_checked)} rule(s). "
-                f"Verification completed in {elapsed_ms:.2f}ms."
-            )
-
+            status = VerificationStatus.SAT
         return VerificationResult(
             status=status,
-            is_compliant=not has_violations,
+            is_compliant=status == VerificationStatus.SAT,
             violations=violations,
             rules_checked=rules_checked,
             verification_time_ms=round(elapsed_ms, 3),
-            raw_input=data,
-            z3_model=z3_model_str,
-            explanation=explanation,
         )
-
-    def verify_transaction(self, data: dict[str, Any]) -> VerificationResult:
-        """Shorthand: verify against ALL registered rules."""
-        return self.verify(data)
-
-    def __repr__(self) -> str:
-        rule_names = ", ".join(self._rules.keys()) or "none"
-        return f"<TrustAgentSolver rules=[{rule_names}]>"

@@ -1,4 +1,4 @@
-﻿"""
+"""
 TrustAgent — JSON Schemas cho Semantic Parser (Bộ Luật Việt Nam)
 
 Hỗ trợ 5 bộ luật từ legal_data/:
@@ -17,29 +17,31 @@ Anti-hallucination: Mọi field boolean default = False, int default = worst-cas
 
 from __future__ import annotations
 
-from enum import Enum
-from typing import Optional
+from enum import StrEnum
 
 from pydantic import BaseModel, Field
-
 
 # =============================================================================
 # Loại kịch bản — tương ứng với từng bộ luật
 # =============================================================================
 
-class ScenarioType(str, Enum):
+
+class ScenarioType(StrEnum):
     """Loại kịch bản, mỗi loại map tới 1 bộ luật trong legal_data/."""
-    VN_DATA_PROTECTION  = "vn_data_protection"    # NghiDinh_356_2025_PDPD.md
-    VN_DATA_LAW         = "vn_data_law"            # NghiDinh_165_2025.md
-    VN_BOND             = "vn_bond"                # NghiDinh_200_2026.md
-    VN_TAX_MGMT         = "vn_tax_mgmt"            # NghiDinh_252_2026.md
-    VN_TAX_REGISTER     = "vn_tax_register"        # ThongTu_90_2026_DangKyThue.md
-    UNKNOWN             = "unknown"
+
+    VN_DATA_PROTECTION = "vn_data_protection"  # NghiDinh_356_2025_PDPD.md
+    VN_DATA_LAW = "vn_data_law"  # NghiDinh_165_2025.md
+    VN_BOND = "vn_bond"  # NghiDinh_200_2026.md
+    VN_TAX_MGMT = "vn_tax_mgmt"  # NghiDinh_252_2026.md
+    VN_TAX_REGISTER = "vn_tax_register"  # ThongTu_90_2026_DangKyThue.md
+    VN_CONTRACT_PENALTY = "vn_contract_penalty"  # LuatThuongMai_2005_Dieu301.md
+    UNKNOWN = "unknown"
 
 
 # =============================================================================
 # Schema 1: Nghị định 356/2025 — Bảo vệ dữ liệu cá nhân
 # =============================================================================
+
 
 class ParsedVNDataProtection(BaseModel):
     """
@@ -48,6 +50,7 @@ class ParsedVNDataProtection(BaseModel):
 
     Anti-hallucination: Không đề cập rõ = False / 999
     """
+
     # Phân loại dữ liệu (Điều 3 & 4)
     is_sensitive_data: bool = Field(
         ...,
@@ -127,6 +130,7 @@ class ParsedVNDataProtection(BaseModel):
 # Schema 2: Nghị định 165/2025 — Luật Dữ liệu
 # =============================================================================
 
+
 class ParsedVNDataLaw(BaseModel):
     """
     Trích xuất từ mô tả hoạt động xử lý/bảo vệ/chia sẻ dữ liệu quan trọng.
@@ -134,6 +138,7 @@ class ParsedVNDataLaw(BaseModel):
 
     Covers: dữ liệu quan trọng, dữ liệu cốt lõi, lưu trữ nội địa, chia sẻ cross-border.
     """
+
     # Phân loại dữ liệu (Điều 3)
     is_important_data: bool = Field(
         ...,
@@ -181,6 +186,7 @@ class ParsedVNDataLaw(BaseModel):
 # Schema 3: Nghị định 200/2026 — Trái phiếu doanh nghiệp
 # =============================================================================
 
+
 class ParsedVNBond(BaseModel):
     """
     Trích xuất từ mô tả hoạt động phát hành/giao dịch trái phiếu doanh nghiệp riêng lẻ.
@@ -188,6 +194,7 @@ class ParsedVNBond(BaseModel):
 
     Covers: điều kiện phát hành, hồ sơ, công bố thông tin, mua lại, giao dịch.
     """
+
     # Loại hoạt động
     is_issuance: bool = Field(
         ...,
@@ -246,6 +253,7 @@ class ParsedVNBond(BaseModel):
 # Schema 4: Nghị định 252/2026 — Quản lý Thuế
 # =============================================================================
 
+
 class ParsedVNTaxMgmt(BaseModel):
     """
     Trích xuất từ mô tả hoạt động khai thuế, nộp thuế, hoàn thuế, kiểm tra thuế.
@@ -253,6 +261,7 @@ class ParsedVNTaxMgmt(BaseModel):
 
     Covers: kê khai, nộp thuế, gia hạn, hoàn thuế, kiểm tra, thanh tra.
     """
+
     # Loại nghĩa vụ thuế
     tax_type: str = Field(
         default="other",
@@ -313,6 +322,7 @@ class ParsedVNTaxMgmt(BaseModel):
 # Schema 5: Thông tư 90/2026 — Đăng ký Thuế
 # =============================================================================
 
+
 class ParsedVNTaxRegister(BaseModel):
     """
     Trích xuất từ mô tả hoạt động đăng ký mã số thuế, thay đổi thông tin, chấm dứt MST.
@@ -320,6 +330,7 @@ class ParsedVNTaxRegister(BaseModel):
 
     Covers: cấp MST, thay đổi thông tin, tạm ngừng, chấm dứt, MST nhà cung cấp nước ngoài.
     """
+
     # Loại hoạt động đăng ký
     action_type: str = Field(
         default="register",
@@ -360,9 +371,33 @@ class ParsedVNTaxRegister(BaseModel):
     raw_input: str = Field(default="")
 
 
+class ParsedVNContractPenalty(BaseModel):
+    """Contract value and agreed penalty, for the Điều 301 Luật Thương mại 2005 cap."""
+
+    contract_value_vnd: int = Field(default=0, ge=0, description="Giá trị hợp đồng (đồng). 0 nếu không nêu.")
+    penalty_amount_vnd: int = Field(
+        default=0, ge=0, description="Mức phạt vi phạm đã thỏa thuận (đồng). 0 nếu không nêu."
+    )
+
+    description: str = Field(default="")
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    raw_input: str = Field(default="")
+
+
+SCENARIO_MODELS: dict[ScenarioType, type[BaseModel]] = {
+    ScenarioType.VN_DATA_PROTECTION: ParsedVNDataProtection,
+    ScenarioType.VN_DATA_LAW: ParsedVNDataLaw,
+    ScenarioType.VN_BOND: ParsedVNBond,
+    ScenarioType.VN_TAX_MGMT: ParsedVNTaxMgmt,
+    ScenarioType.VN_TAX_REGISTER: ParsedVNTaxRegister,
+    ScenarioType.VN_CONTRACT_PENALTY: ParsedVNContractPenalty,
+}
+
+
 # =============================================================================
 # ParseResult — Kết quả tổng hợp
 # =============================================================================
+
 
 class ParseResult(BaseModel):
     """
@@ -370,34 +405,36 @@ class ParseResult(BaseModel):
     Chứa loại kịch bản và dữ liệu tương ứng đã parse.
     Sẵn sàng chuyển cho Z3 Verification Engine.
     """
+
     scenario_type: ScenarioType = Field(
         ...,
         description="Loại kịch bản phát hiện được từ input",
     )
 
     # Chỉ 1 trong 5 field sau được điền, tương ứng với scenario_type
-    vn_data_protection: Optional[ParsedVNDataProtection] = Field(
+    vn_data_protection: ParsedVNDataProtection | None = Field(
         default=None,
         description="Dữ liệu bảo vệ DLCN (NĐ356) — khi scenario=VN_DATA_PROTECTION",
     )
-    vn_data_law: Optional[ParsedVNDataLaw] = Field(
+    vn_data_law: ParsedVNDataLaw | None = Field(
         default=None,
         description="Dữ liệu Luật Dữ liệu (NĐ165) — khi scenario=VN_DATA_LAW",
     )
-    vn_bond: Optional[ParsedVNBond] = Field(
+    vn_bond: ParsedVNBond | None = Field(
         default=None,
         description="Dữ liệu trái phiếu DN (NĐ200) — khi scenario=VN_BOND",
     )
-    vn_tax_mgmt: Optional[ParsedVNTaxMgmt] = Field(
+    vn_tax_mgmt: ParsedVNTaxMgmt | None = Field(
         default=None,
         description="Dữ liệu quản lý thuế (NĐ252) — khi scenario=VN_TAX_MGMT",
     )
-    vn_tax_register: Optional[ParsedVNTaxRegister] = Field(
+    vn_tax_register: ParsedVNTaxRegister | None = Field(
         default=None,
         description="Dữ liệu đăng ký thuế (TT90) — khi scenario=VN_TAX_REGISTER",
     )
+    vn_contract_penalty: ParsedVNContractPenalty | None = Field(default=None)
 
-    parse_error: Optional[str] = Field(
+    parse_error: str | None = Field(
         default=None,
         description="Thông báo lỗi nếu parse thất bại",
     )
@@ -411,6 +448,7 @@ class ParseResult(BaseModel):
             ScenarioType.VN_BOND: self.vn_bond,
             ScenarioType.VN_TAX_MGMT: self.vn_tax_mgmt,
             ScenarioType.VN_TAX_REGISTER: self.vn_tax_register,
+            ScenarioType.VN_CONTRACT_PENALTY: self.vn_contract_penalty,
         }
         obj = mapping.get(self.scenario_type)
         if obj:
@@ -421,10 +459,11 @@ class ParseResult(BaseModel):
         """Trả về danh sách rule names cần kiểm tra cho kịch bản này."""
         mapping = {
             ScenarioType.VN_DATA_PROTECTION: ["vn_data_protection_nd356"],
-            ScenarioType.VN_DATA_LAW:        ["vn_data_law_nd165"],
-            ScenarioType.VN_BOND:            ["vn_bond_nd200"],
-            ScenarioType.VN_TAX_MGMT:        ["vn_tax_mgmt_nd252"],
-            ScenarioType.VN_TAX_REGISTER:    ["vn_tax_register_tt90"],
-            ScenarioType.UNKNOWN:            [],
+            ScenarioType.VN_DATA_LAW: ["vn_data_law_nd165"],
+            ScenarioType.VN_BOND: ["vn_bond_nd200"],
+            ScenarioType.VN_TAX_MGMT: ["vn_tax_mgmt_nd252"],
+            ScenarioType.VN_TAX_REGISTER: ["vn_tax_register_tt90"],
+            ScenarioType.VN_CONTRACT_PENALTY: ["vn_contract_penalty_ltm2005"],
+            ScenarioType.UNKNOWN: [],
         }
         return mapping.get(self.scenario_type, [])

@@ -1,1 +1,1 @@
-﻿# TrustAgent — Business Rules Package
+"""Z3 business rules."""

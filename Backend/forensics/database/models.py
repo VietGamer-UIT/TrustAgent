@@ -13,27 +13,28 @@ Thiết kế:
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import (
-    String,
-    Boolean,
-    Float,
-    Text,
-    DateTime,
     JSON,
+    Boolean,
+    DateTime,
+    Float,
+    String,
+    Text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 def _utcnow() -> datetime:
     """Trả về UTC timestamp hiện tại (timezone-aware)."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class Base(DeclarativeBase):
     """SQLAlchemy declarative base class."""
+
     pass
 
 
@@ -147,8 +148,4 @@ class AuditLog(Base):
         }
 
     def __repr__(self) -> str:
-        return (
-            f"<AuditLog id={self.id[:8]}... "
-            f"status={self.z3_status} "
-            f"compliant={self.is_compliant}>"
-        )
+        return f"<AuditLog id={self.id[:8]}... status={self.z3_status} compliant={self.is_compliant}>"

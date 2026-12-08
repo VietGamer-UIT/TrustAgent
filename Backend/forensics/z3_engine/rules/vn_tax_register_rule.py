@@ -1,4 +1,4 @@
-﻿"""
+"""
 TrustAgent — Bộ quy tắc Z3 cho Thông tư 90/2026/TT-BTC
 (Đăng ký Thuế)
 
@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from z3 import Bool, BoolVal, Int, Implies, And, Solver, sat
+from z3 import Bool, BoolVal, Implies, Int, Solver
 
 from .base_rule import BusinessRule
 
@@ -50,15 +50,13 @@ class VietnamTaxRegisterRule(BusinessRule):
         data: dict[str, Any],
         dynamic_thresholds: dict[str, int] | None = None,
     ) -> None:
-        th = dynamic_thresholds or {}
-        reg_days_limit = th.get("REGISTRATION_DAYS_LIMIT", DEFAULT_REGISTRATION_DAYS_LIMIT)
 
         # Khai báo biến Z3
-        z3_has_tax_code          = Bool("has_tax_code")
-        z3_is_foreign_supplier   = Bool("is_foreign_supplier")
+        z3_has_tax_code = Bool("has_tax_code")
+        z3_is_foreign_supplier = Bool("is_foreign_supplier")
         z3_is_ecommerce_platform = Bool("is_ecommerce_platform")
-        z3_days_overdue          = Int("registration_days_overdue")
-        z3_update_on_time        = Bool("update_on_time")
+        z3_days_overdue = Int("registration_days_overdue")
+        z3_update_on_time = Bool("update_on_time")
 
         # RULE R1: Nhà cung cấp nước ngoài phải có mã số thuế (Điều 76)
         solver.add(Implies(z3_is_foreign_supplier, z3_has_tax_code))
@@ -70,11 +68,11 @@ class VietnamTaxRegisterRule(BusinessRule):
         solver.add(z3_days_overdue == 0)
 
         # Bind dữ liệu thực tế
-        solver.add(z3_has_tax_code          == BoolVal(bool(data.get("has_tax_code", False))))
-        solver.add(z3_is_foreign_supplier   == BoolVal(bool(data.get("is_foreign_supplier", False))))
+        solver.add(z3_has_tax_code == BoolVal(bool(data.get("has_tax_code", False))))
+        solver.add(z3_is_foreign_supplier == BoolVal(bool(data.get("is_foreign_supplier", False))))
         solver.add(z3_is_ecommerce_platform == BoolVal(bool(data.get("is_ecommerce_platform", False))))
-        solver.add(z3_days_overdue          == int(data.get("registration_days_overdue", 0)))
-        solver.add(z3_update_on_time        == BoolVal(bool(data.get("update_on_time", False))))
+        solver.add(z3_days_overdue == int(data.get("registration_days_overdue", 0)))
+        solver.add(z3_update_on_time == BoolVal(bool(data.get("update_on_time", False))))
 
     def get_violation_detail(self, data: dict[str, Any]) -> str:
         violations: list[str] = []

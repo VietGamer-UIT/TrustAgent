@@ -1,4 +1,4 @@
-﻿"""
+"""
 TrustAgent — Bộ quy tắc Z3 cho Nghị định 252/2026/NĐ-CP
 (Quản lý Thuế)
 
@@ -12,12 +12,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from z3 import Bool, BoolVal, Int, Implies, And, Not, Solver, sat
+from z3 import Bool, BoolVal, Implies, Int, Not, Solver
 
 from .base_rule import BusinessRule
 
 # Ngưỡng mặc định
-DEFAULT_LATE_PAYMENT_PENALTY_PERMILLE: int = 3   # 0.03%/ngày = 3 phần nghìn/ngày (Điều 59)
+DEFAULT_LATE_PAYMENT_PENALTY_PERMILLE: int = 3  # 0.03%/ngày = 3 phần nghìn/ngày (Điều 59)
 
 
 class VietnamTaxMgmtRule(BusinessRule):
@@ -31,10 +31,7 @@ class VietnamTaxMgmtRule(BusinessRule):
 
     @property
     def description(self) -> str:
-        return (
-            "Quản lý thuế theo Nghị định 252/2026/NĐ-CP — "
-            "Kiểm chứng điều kiện hoàn thuế, nợ thuế, và phạt chậm nộp"
-        )
+        return "Quản lý thuế theo Nghị định 252/2026/NĐ-CP — Kiểm chứng điều kiện hoàn thuế, nợ thuế, và phạt chậm nộp"
 
     @property
     def legal_reference(self) -> str:
@@ -52,10 +49,10 @@ class VietnamTaxMgmtRule(BusinessRule):
     ) -> None:
         # Khai báo biến Z3
         z3_is_refund_request = Bool("is_refund_request")
-        z3_has_tax_debt      = Bool("has_tax_debt")
-        z3_under_inspection  = Bool("under_inspection")
-        z3_payment_on_time   = Bool("payment_on_time")
-        z3_days_overdue      = Int("days_overdue")
+        z3_has_tax_debt = Bool("has_tax_debt")
+        z3_under_inspection = Bool("under_inspection")
+        z3_payment_on_time = Bool("payment_on_time")
+        z3_days_overdue = Int("days_overdue")
 
         # RULE T1: Yêu cầu hoàn thuế → Không được có nợ thuế (Điều 72 Khoản 2)
         solver.add(Implies(z3_is_refund_request, Not(z3_has_tax_debt)))
@@ -68,10 +65,10 @@ class VietnamTaxMgmtRule(BusinessRule):
 
         # Bind dữ liệu thực tế
         solver.add(z3_is_refund_request == BoolVal(bool(data.get("is_refund_request", False))))
-        solver.add(z3_has_tax_debt      == BoolVal(bool(data.get("has_tax_debt", False))))
-        solver.add(z3_under_inspection  == BoolVal(bool(data.get("under_inspection", False))))
-        solver.add(z3_payment_on_time   == BoolVal(bool(data.get("payment_on_time", False))))
-        solver.add(z3_days_overdue      == int(data.get("days_overdue", 0)))
+        solver.add(z3_has_tax_debt == BoolVal(bool(data.get("has_tax_debt", False))))
+        solver.add(z3_under_inspection == BoolVal(bool(data.get("under_inspection", False))))
+        solver.add(z3_payment_on_time == BoolVal(bool(data.get("payment_on_time", False))))
+        solver.add(z3_days_overdue == int(data.get("days_overdue", 0)))
 
     def get_violation_detail(self, data: dict[str, Any]) -> str:
         violations: list[str] = []
@@ -80,7 +77,7 @@ class VietnamTaxMgmtRule(BusinessRule):
             if data.get("has_tax_debt"):
                 debt_amount = data.get("tax_debt_million_vnd", 0)
                 refund_amount = data.get("refund_amount_million_vnd", 0)
-                
+
                 if debt_amount > 0 and refund_amount > 0:
                     msg = (
                         "Căn cứ Điều 72 Khoản 2 — Nghị định 252/2026/NĐ-CP: "
@@ -121,7 +118,7 @@ class VietnamTaxMgmtRule(BusinessRule):
             violations.append(
                 f"Căn cứ Điều 59 — Nghị định 252/2026/NĐ-CP: "
                 f"Doanh nghiệp chậm nộp thuế {days_overdue} ngày so với thời hạn quy định. "
-                f"Tiền phạt chậm nộp được tính theo mức {penalty_rate/100:.2f}% mỗi ngày "
+                f"Tiền phạt chậm nộp được tính theo mức {penalty_rate / 100:.2f}% mỗi ngày "
                 f"trên số tiền thuế chậm nộp, tính từ ngày hết hạn đến ngày thực nộp.\n"
                 f"  → Hướng khắc phục: Nộp ngay số tiền thuế còn thiếu kèm theo tiền phạt "
                 f"chậm nộp tương ứng. Có thể liên hệ cơ quan thuế để xin gia hạn nộp thuế "

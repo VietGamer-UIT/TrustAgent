@@ -1,2 +1,1 @@
-# TrustAgent — Forensics feature package (Z3 legal gatekeeper)
-__version__ = "0.4.0"
+"""TrustAgent domain core: parsing, legal thresholds, Z3 verification, audit log."""

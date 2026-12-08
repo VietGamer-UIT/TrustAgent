@@ -1,70 +1,47 @@
-"""
-TrustAgent — Forensics feature configuration
-
-Loads settings from environment variables / .env (TrustAgent root or Backend).
-"""
+"""Application settings, read from environment variables (and a root `.env` in local dev)."""
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
 from functools import lru_cache
+from pathlib import Path
 
-from pydantic_settings import BaseSettings
-from pydantic import Field, model_validator
-
+from pydantic import AliasChoices, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 FORENSICS_DIR = Path(__file__).resolve().parent
 BACKEND_DIR = FORENSICS_DIR.parent
 PROJECT_ROOT = BACKEND_DIR.parent
+LEGAL_DATA_DIR = FORENSICS_DIR / "rag" / "legal_data"
 _DEFAULT_SQLITE = f"sqlite+aiosqlite:///{(BACKEND_DIR / 'trustagent_forensics.db').as_posix()}"
 
 
 class Settings(BaseSettings):
-    """Application settings loaded from environment variables."""
+    model_config = SettingsConfigDict(
+        env_file=str(PROJECT_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+        populate_by_name=True,
+    )
 
-    app_env: str = Field(default="development")
-    app_debug: bool = Field(default=True)
-    app_host: str = Field(default="0.0.0.0")
-    app_port: int = Field(default=8000)
-    app_secret_key: str = Field(default="dev-secret-key-change-in-production")
+    app_env: str = "development"
+    database_url: str = _DEFAULT_SQLITE
 
-    gemini_api_key: str = Field(default="")
-    gemini_model: str = Field(default="gemini-2.0-flash")
+    gemini_api_key: str = Field(default="", validation_alias=AliasChoices("GEMINI_API_KEY", "GOOGLE_API_KEY"))
+    gemini_model: str = "gemini-2.5-flash"
+    llm_timeout_s: float = 20.0
+    # LLM is opt-in: without this flag the parser stays keyword-only even when a key exists.
+    trustagent_llm_extraction: bool = False
 
-    database_url: str = Field(default=_DEFAULT_SQLITE)
+    z3_timeout_ms: int = 5000
 
-    z3_timeout_ms: int = Field(default=5000)
-    z3_max_retries: int = Field(default=3)
-    langgraph_max_iterations: int = Field(default=10)
-    langgraph_human_approval_threshold: int = Field(default=50_000_000)
+    enable_legacy_document_flow: bool = False
 
-    model_config = {
-        "env_file": (
-            str(PROJECT_ROOT / ".env"),
-            str(BACKEND_DIR / ".env"),
-        ),
-        "env_file_encoding": "utf-8",
-        "case_sensitive": False,
-        "extra": "ignore",
-    }
-
-    @model_validator(mode="after")
-    def _normalize(self) -> "Settings":
-        # Docker thường chỉ có GOOGLE_API_KEY
-        if not (self.gemini_api_key or "").strip():
-            for key in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
-                val = os.getenv(key, "").strip()
-                if val:
-                    self.gemini_api_key = val
-                    break
-        return self
+    @property
+    def llm_enabled(self) -> bool:
+        return self.trustagent_llm_extraction and bool(self.gemini_api_key.strip())
 
 
-@lru_cache()
+@lru_cache
 def get_settings() -> Settings:
     return Settings()
-
-
-def reset_settings_cache() -> None:
-    get_settings.cache_clear()

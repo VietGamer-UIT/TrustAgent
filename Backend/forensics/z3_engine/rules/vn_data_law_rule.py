@@ -1,12 +1,13 @@
-﻿"""
+"""
 TrustAgent — Vietnam Data Law Rule (Nghị định 165/2025/NĐ-CP)
 """
 
 from typing import Any
-from z3 import Solver, Bool, Implies, Not, BoolVal
+
+from z3 import Bool, BoolVal, Implies, Solver
 
 from .base_rule import BusinessRule
-from ..models import RuleSeverity
+
 
 class VietnamDataLawRule(BusinessRule):
     @property
@@ -31,12 +32,12 @@ class VietnamDataLawRule(BusinessRule):
         Ví dụ: Nếu là dữ liệu quan trọng/cốt lõi thì phải được lưu trữ trong nước (data localization).
         """
         # Z3 Variables
-        z3_is_important_data = Bool('is_important_data')
-        z3_is_stored_domestically = Bool('is_stored_domestically')
-        
+        z3_is_important_data = Bool("is_important_data")
+        z3_is_stored_domestically = Bool("is_stored_domestically")
+
         # RULE: Dữ liệu quan trọng phải được lưu trữ tại Việt Nam
         solver.add(Implies(z3_is_important_data, z3_is_stored_domestically))
-        
+
         # Bind actual data
         solver.add(z3_is_important_data == BoolVal(bool(data.get("is_important_data", False))))
         solver.add(z3_is_stored_domestically == BoolVal(bool(data.get("is_stored_domestically", False))))

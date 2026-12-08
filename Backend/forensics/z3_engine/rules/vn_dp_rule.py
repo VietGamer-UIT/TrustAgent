@@ -1,4 +1,4 @@
-﻿"""
+"""
 TrustAgent — Bộ quy tắc Z3 cho Nghị định 356/2025/NĐ-CP
 (Bảo vệ dữ liệu cá nhân Việt Nam)
 
@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from z3 import Bool, BoolVal, If, Int, Implies, Not, And, Or, Solver, sat
+from z3 import And, Bool, BoolVal, Implies, Int, Or, Solver
 
 from .base_rule import BusinessRule
 
@@ -100,26 +100,28 @@ class VietnamDataProtectionRule(BusinessRule):
         th = dynamic_thresholds or {}
 
         # Lấy ngưỡng từ RAG hoặc fallback
-        dossier_limit       = th.get("CROSS_BORDER_DOSSIER_DAYS", DEFAULT_CROSS_BORDER_DOSSIER_DAYS)
-        basic_ns_threshold  = th.get("NATIONAL_SECURITY_BASIC_THRESHOLD", DEFAULT_NATIONAL_SECURITY_BASIC_THRESHOLD)
-        sensitive_ns_threshold = th.get("NATIONAL_SECURITY_SENSITIVE_THRESHOLD", DEFAULT_NATIONAL_SECURITY_SENSITIVE_THRESHOLD)
-        breach_hour_limit   = th.get("BREACH_NOTICE_HOURS", DEFAULT_BREACH_NOTICE_HOURS)
-        breach_retain_min   = th.get("BREACH_RETENTION_YEARS", DEFAULT_BREACH_RETENTION_YEARS)
+        dossier_limit = th.get("CROSS_BORDER_DOSSIER_DAYS", DEFAULT_CROSS_BORDER_DOSSIER_DAYS)
+        basic_ns_threshold = th.get("NATIONAL_SECURITY_BASIC_THRESHOLD", DEFAULT_NATIONAL_SECURITY_BASIC_THRESHOLD)
+        sensitive_ns_threshold = th.get(
+            "NATIONAL_SECURITY_SENSITIVE_THRESHOLD", DEFAULT_NATIONAL_SECURITY_SENSITIVE_THRESHOLD
+        )
+        breach_hour_limit = th.get("BREACH_NOTICE_HOURS", DEFAULT_BREACH_NOTICE_HOURS)
+        breach_retain_min = th.get("BREACH_RETENTION_YEARS", DEFAULT_BREACH_RETENTION_YEARS)
 
         # ── Khai báo biến Z3 ──────────────────────────────────────────────
-        z3_is_sensitive         = Bool("is_sensitive_data")
-        z3_has_access_ctrl      = Bool("has_access_control")
-        z3_has_security         = Bool("has_security_measures")
-        z3_is_cross_border      = Bool("is_cross_border")
-        z3_dossier_days         = Int("dossier_submitted_days")
-        z3_basic_count          = Int("basic_record_count")
-        z3_sensitive_count      = Int("sensitive_record_count")
-        z3_ns_assessed          = Bool("national_security_assessed")
-        z3_is_breach            = Bool("is_breach")
-        z3_location             = Bool("data_type_location")
-        z3_biometric            = Bool("data_type_biometric")
-        z3_notice_hours         = Int("breach_notice_hours")
-        z3_retention_years      = Int("breach_retention_years")
+        z3_is_sensitive = Bool("is_sensitive_data")
+        z3_has_access_ctrl = Bool("has_access_control")
+        z3_has_security = Bool("has_security_measures")
+        z3_is_cross_border = Bool("is_cross_border")
+        z3_dossier_days = Int("dossier_submitted_days")
+        z3_basic_count = Int("basic_record_count")
+        z3_sensitive_count = Int("sensitive_record_count")
+        z3_ns_assessed = Bool("national_security_assessed")
+        z3_is_breach = Bool("is_breach")
+        z3_location = Bool("data_type_location")
+        z3_biometric = Bool("data_type_biometric")
+        z3_notice_hours = Int("breach_notice_hours")
+        z3_retention_years = Int("breach_retention_years")
 
         # ── RULE 2: Dữ liệu nhạy cảm → Phân quyền + Bảo mật ─────────────
         # Khoản 2 Điều 4: is_sensitive → has_access_control
@@ -155,18 +157,18 @@ class VietnamDataProtectionRule(BusinessRule):
         )
 
         # ── Bind dữ liệu thực tế vào Z3 ──────────────────────────────────
-        solver.add(z3_is_sensitive    == BoolVal(bool(data.get("is_sensitive_data", False))))
+        solver.add(z3_is_sensitive == BoolVal(bool(data.get("is_sensitive_data", False))))
         solver.add(z3_has_access_ctrl == BoolVal(bool(data.get("has_access_control", False))))
-        solver.add(z3_has_security    == BoolVal(bool(data.get("has_security_measures", False))))
+        solver.add(z3_has_security == BoolVal(bool(data.get("has_security_measures", False))))
         solver.add(z3_is_cross_border == BoolVal(bool(data.get("is_cross_border", False))))
-        solver.add(z3_dossier_days    == int(data.get("dossier_submitted_days", 999)))
-        solver.add(z3_basic_count     == int(data.get("basic_record_count", 0)))
+        solver.add(z3_dossier_days == int(data.get("dossier_submitted_days", 999)))
+        solver.add(z3_basic_count == int(data.get("basic_record_count", 0)))
         solver.add(z3_sensitive_count == int(data.get("sensitive_record_count", 0)))
-        solver.add(z3_ns_assessed     == BoolVal(bool(data.get("national_security_assessed", False))))
-        solver.add(z3_is_breach       == BoolVal(bool(data.get("is_breach", False))))
-        solver.add(z3_location        == BoolVal(bool(data.get("data_type_location", False))))
-        solver.add(z3_biometric       == BoolVal(bool(data.get("data_type_biometric", False))))
-        solver.add(z3_notice_hours    == int(data.get("breach_notice_hours", 999)))
+        solver.add(z3_ns_assessed == BoolVal(bool(data.get("national_security_assessed", False))))
+        solver.add(z3_is_breach == BoolVal(bool(data.get("is_breach", False))))
+        solver.add(z3_location == BoolVal(bool(data.get("data_type_location", False))))
+        solver.add(z3_biometric == BoolVal(bool(data.get("data_type_biometric", False))))
+        solver.add(z3_notice_hours == int(data.get("breach_notice_hours", 999)))
         solver.add(z3_retention_years == int(data.get("breach_retention_years", 0)))
 
     def get_violation_detail(self, data: dict[str, Any]) -> str:
@@ -213,12 +215,14 @@ class VietnamDataProtectionRule(BusinessRule):
             )
 
         # Rule 4 — An ninh quốc gia
-        basic_count     = data.get("basic_record_count", 0)
+        basic_count = data.get("basic_record_count", 0)
         sensitive_count = data.get("sensitive_record_count", 0)
         if (
             data.get("is_cross_border")
-            and (basic_count > DEFAULT_NATIONAL_SECURITY_BASIC_THRESHOLD
-                 or sensitive_count > DEFAULT_NATIONAL_SECURITY_SENSITIVE_THRESHOLD)
+            and (
+                basic_count > DEFAULT_NATIONAL_SECURITY_BASIC_THRESHOLD
+                or sensitive_count > DEFAULT_NATIONAL_SECURITY_SENSITIVE_THRESHOLD
+            )
             and not data.get("national_security_assessed")
         ):
             violations.append(
@@ -232,12 +236,11 @@ class VietnamDataProtectionRule(BusinessRule):
             )
 
         # Rule 5 — Sự cố lộ dữ liệu
-        is_sensitive_breach = (
-            data.get("is_breach")
-            and (data.get("data_type_location") or data.get("data_type_biometric"))
+        is_sensitive_breach = data.get("is_breach") and (
+            data.get("data_type_location") or data.get("data_type_biometric")
         )
         if is_sensitive_breach:
-            notice_hours    = data.get("breach_notice_hours", 999)
+            notice_hours = data.get("breach_notice_hours", 999)
             retention_years = data.get("breach_retention_years", 0)
             if notice_hours > DEFAULT_BREACH_NOTICE_HOURS:
                 violations.append(

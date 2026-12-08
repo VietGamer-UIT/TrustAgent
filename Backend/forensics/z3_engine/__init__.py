@@ -1,1 +1,1 @@
-﻿# TrustAgent — Z3 Verification Engine
+"""Z3 verification engine."""

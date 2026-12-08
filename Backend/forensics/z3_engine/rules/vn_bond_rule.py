@@ -1,4 +1,4 @@
-﻿"""
+"""
 TrustAgent — Bộ quy tắc Z3 cho Nghị định 200/2026/NĐ-CP
 (Trái phiếu doanh nghiệp phát hành riêng lẻ)
 
@@ -12,12 +12,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from z3 import Bool, BoolVal, Int, Implies, And, Solver, sat
+from z3 import And, Bool, BoolVal, Implies, Int, Solver
 
 from .base_rule import BusinessRule
 
 # Ngưỡng mặc định
-DEFAULT_DISCLOSURE_DAYS_LIMIT: int = 5   # Điều 20: Công bố trong 5 ngày
+DEFAULT_DISCLOSURE_DAYS_LIMIT: int = 5  # Điều 20: Công bố trong 5 ngày
 
 
 class VietnamBondRule(BusinessRule):
@@ -54,11 +54,11 @@ class VietnamBondRule(BusinessRule):
         disclosure_limit = th.get("DISCLOSURE_DAYS_LIMIT", DEFAULT_DISCLOSURE_DAYS_LIMIT)
 
         # Khai báo biến Z3
-        z3_is_issuance         = Bool("is_issuance")
-        z3_has_audited         = Bool("has_audited_financial")
-        z3_professional_only   = Bool("sold_to_professional_investors_only")
-        z3_disclosure_done     = Bool("disclosure_done")
-        z3_disclosure_days     = Int("disclosure_days")
+        z3_is_issuance = Bool("is_issuance")
+        z3_has_audited = Bool("has_audited_financial")
+        z3_professional_only = Bool("sold_to_professional_investors_only")
+        z3_disclosure_done = Bool("disclosure_done")
+        z3_disclosure_days = Int("disclosure_days")
 
         # RULE B1: Phát hành → BCTC phải được kiểm toán (Điều 5 Khoản 1)
         solver.add(Implies(z3_is_issuance, z3_has_audited))
@@ -67,17 +67,14 @@ class VietnamBondRule(BusinessRule):
         solver.add(Implies(z3_is_issuance, z3_professional_only))
 
         # RULE B3: Nếu đã phát hành và công bố → phải trong vòng disclosure_limit ngày (Điều 20)
-        solver.add(Implies(
-            And(z3_is_issuance, z3_disclosure_done),
-            z3_disclosure_days <= disclosure_limit
-        ))
+        solver.add(Implies(And(z3_is_issuance, z3_disclosure_done), z3_disclosure_days <= disclosure_limit))
 
         # Bind dữ liệu thực tế
-        solver.add(z3_is_issuance       == BoolVal(bool(data.get("is_issuance", False))))
-        solver.add(z3_has_audited       == BoolVal(bool(data.get("has_audited_financial", False))))
+        solver.add(z3_is_issuance == BoolVal(bool(data.get("is_issuance", False))))
+        solver.add(z3_has_audited == BoolVal(bool(data.get("has_audited_financial", False))))
         solver.add(z3_professional_only == BoolVal(bool(data.get("sold_to_professional_investors_only", False))))
-        solver.add(z3_disclosure_done   == BoolVal(bool(data.get("disclosure_done", False))))
-        solver.add(z3_disclosure_days   == int(data.get("disclosure_days", 999)))
+        solver.add(z3_disclosure_done == BoolVal(bool(data.get("disclosure_done", False))))
+        solver.add(z3_disclosure_days == int(data.get("disclosure_days", 999)))
 
     def get_violation_detail(self, data: dict[str, Any]) -> str:
         violations: list[str] = []
@@ -116,4 +113,6 @@ class VietnamBondRule(BusinessRule):
 
         if violations:
             return "\n\n".join(violations)
-        return "Không phát hiện vi phạm — Hồ sơ phát hành trái phiếu đáp ứng đủ điều kiện theo Nghị định 200/2026/NĐ-CP."
+        return (
+            "Không phát hiện vi phạm — Hồ sơ phát hành trái phiếu đáp ứng đủ điều kiện theo Nghị định 200/2026/NĐ-CP."
+        )

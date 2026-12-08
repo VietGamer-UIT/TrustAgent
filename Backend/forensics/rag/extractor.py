@@ -1,4 +1,4 @@
-﻿"""
+"""
 TrustAgent — Threshold Extractor từ văn bản luật (RAG Module)
 
 Nhiệm vụ: Đọc văn bản luật và trích xuất các con số ngưỡng (threshold)
@@ -32,11 +32,11 @@ logger = logging.getLogger(__name__)
 FALLBACK_THRESHOLDS: dict[str, dict[str, int]] = {
     # Nghị định 356/2025/NĐ-CP — Bảo vệ dữ liệu cá nhân
     "vn_data_protection": {
-        "CROSS_BORDER_DOSSIER_DAYS": 60,               # Khoản 4 Điều 18
+        "CROSS_BORDER_DOSSIER_DAYS": 60,  # Khoản 4 Điều 18
         "NATIONAL_SECURITY_BASIC_THRESHOLD": 100_000,  # Mẫu 09 Phụ lục
         "NATIONAL_SECURITY_SENSITIVE_THRESHOLD": 10_000,
-        "BREACH_NOTICE_HOURS": 72,                     # Điều 29
-        "BREACH_RETENTION_YEARS": 5,                   # Điều 29
+        "BREACH_NOTICE_HOURS": 72,  # Điều 29
+        "BREACH_RETENTION_YEARS": 5,  # Điều 29
     },
     # Nghị định 165/2025/NĐ-CP — Luật Dữ liệu
     "vn_data_law": {

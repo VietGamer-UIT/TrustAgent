@@ -1,4 +1,4 @@
-﻿"""
+"""
 TrustAgent — Database Repository (Phase 4)
 
 CRUD operations cho AuditLog.
@@ -12,7 +12,7 @@ import logging
 import uuid
 from typing import Any
 
-from sqlalchemy import select, desc
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from forensics.database.models import AuditLog
@@ -72,7 +72,7 @@ class AuditRepository:
             duration_ms=duration_ms,
         )
         self._db.add(audit)
-        await self._db.flush()   # flush để lấy ID ngay, commit sẽ do session.commit()
+        await self._db.flush()  # flush để lấy ID ngay, commit sẽ do session.commit()
         logger.info(f"[DB] Đã lưu audit: id={audit.id[:8]}... status={z3_status}")
         return audit
 
@@ -109,7 +109,7 @@ class AuditRepository:
         Returns:
             List AuditLog
         """
-        limit = min(limit, 100)   # Hard cap để tránh query quá lớn
+        limit = min(limit, 100)  # Hard cap để tránh query quá lớn
         stmt = select(AuditLog).order_by(desc(AuditLog.created_at))
 
         if scenario_type is not None:
@@ -123,7 +123,6 @@ class AuditRepository:
 
     async def count_total(self) -> int:
         """Đếm tổng số audit records."""
-        from sqlalchemy import func
         stmt = select(func.count()).select_from(AuditLog)
         result = await self._db.execute(stmt)
         return result.scalar_one()

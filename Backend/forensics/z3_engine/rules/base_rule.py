@@ -1,4 +1,4 @@
-﻿"""
+"""
 TrustAgent — Abstract Business Rule Base Class
 
 All business rules must inherit from BusinessRule and implement:

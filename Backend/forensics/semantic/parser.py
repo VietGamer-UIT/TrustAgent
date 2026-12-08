@@ -1,27 +1,9 @@
-"""
-TrustAgent — Semantic Parser (Bộ Luật Việt Nam)
+"""Semantic parsing: Vietnamese free text -> scenario + typed facts for Z3.
 
-Cầu nối giữa Neural Layer (Gemini LLM) và Symbolic Layer (Z3).
-
-Hỗ trợ 5 bộ luật từ legal_data/:
-  1. NghiDinh_356_2025_PDPD.md    → VN_DATA_PROTECTION  (bảo vệ dữ liệu cá nhân)
-  2. NghiDinh_165_2025.md         → VN_DATA_LAW          (luật dữ liệu)
-  3. NghiDinh_200_2026.md         → VN_BOND              (trái phiếu doanh nghiệp)
-  4. NghiDinh_252_2026.md         → VN_TAX_MGMT          (quản lý thuế)
-  5. ThongTu_90_2026_DangKyThue.md → VN_TAX_REGISTER     (đăng ký thuế)
-
-Luồng xử lý:
-  1. Nhận mô tả hoạt động bằng ngôn ngữ tự nhiên
-  2. Phát hiện kịch bản pháp lý phù hợp
-  3. Trích xuất biến boolean/int cần thiết cho Z3
-  4. Validate bằng Pydantic
-  5. Trả về ParseResult → Z3 kiểm chứng
-
-Chế độ hoạt động:
-  - Có GEMINI_API_KEY: GeminiSemanticParser (AI trích xuất)
-  - Không có key:     MockSemanticParser (rule-based, dev/test)
-
-Anti-hallucination: Mọi field boolean/int default = False/999 (worst-case)
+Two modes, reported to the caller as `extraction_mode`:
+  - "keyword" (default): deterministic KeywordParser.
+  - "llm": Gemini proposes scenario + facts as JSON, validated against the Pydantic
+    schemas; any error or invalid field falls back to "keyword".
 """
 
 from __future__ import annotations
@@ -29,59 +11,43 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any
+from dataclasses import dataclass
 
-from .prompts import (
-    SYSTEM_PROMPT,
-    DETECT_SCENARIO_PROMPT,
-    VN_DATA_PROTECTION_EXTRACT_PROMPT,
-    EXPLAIN_RESULT_PROMPT,
-)
+from pydantic import ValidationError
+
+from forensics.config import Settings
+from forensics.llm import LLMUnavailable, generate_json
+
 from .schemas import (
-    ParseResult,
-    ParsedVNDataProtection,
-    ParsedVNDataLaw,
+    SCENARIO_MODELS,
     ParsedVNBond,
+    ParsedVNContractPenalty,
+    ParsedVNDataLaw,
+    ParsedVNDataProtection,
     ParsedVNTaxMgmt,
     ParsedVNTaxRegister,
+    ParseResult,
     ScenarioType,
 )
 
 logger = logging.getLogger(__name__)
 
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Helper: trích xuất JSON từ text LLM
-# ─────────────────────────────────────────────────────────────────────────────
-def _extract_json(text: str) -> dict[str, Any]:
-    """Trích xuất JSON từ chuỗi text của LLM (có thể wrap trong markdown)."""
-    text = text.strip()
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        pass
-    match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
-    if match:
-        try:
-            return json.loads(match.group(1))
-        except json.JSONDecodeError:
-            pass
-    match = re.search(r"\{.*\}", text, re.DOTALL)
-    if match:
-        try:
-            return json.loads(match.group(0))
-        except json.JSONDecodeError:
-            pass
-    raise ValueError(f"Không thể trích xuất JSON từ: {text[:200]}")
+_MONEY_RE = re.compile(r"(\d+(?:[.,]\d+)*)\s*(tỷ|tỉ|triệu|nghìn|ngàn|đồng|vnđ|vnd)")
+_UNIT = {"tỷ": 10**9, "tỉ": 10**9, "triệu": 10**6, "nghìn": 10**3, "ngàn": 10**3}
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Mock Parser — rule-based cho dev/test
-# ─────────────────────────────────────────────────────────────────────────────
-class MockSemanticParser:
+def _to_vnd(number: str, unit: str) -> int:
+    """'1,5' tỷ -> 1_500_000_000; '60.000.000' đồng -> 60_000_000; '1.500' triệu -> 1_500_000_000."""
+    if unit not in _UNIT:
+        return int(re.sub(r"[.,]", "", number))
+    if re.fullmatch(r"\d{1,3}(\.\d{3})+", number):  # dot as thousands separator
+        number = number.replace(".", "")
+    return round(float(number.replace(",", ".")) * _UNIT[unit])
+
+
+class KeywordParser:
     """
-    Giả lập Gemini bằng keyword-based parsing.
-    Dùng cho môi trường dev/test khi chưa có GEMINI_API_KEY.
+    Deterministic keyword/regex fact extraction (default mode, no API cost).
 
     Anti-hallucination:
     - Chỉ set True khi từ khoá xuất hiện RÕ RÀNG trong câu
@@ -91,63 +57,154 @@ class MockSemanticParser:
     # ── Từ khoá nhận diện kịch bản ────────────────────────────────────────
 
     _DP_KEYWORDS = [
-        "vân tay", "khuôn mặt", "sinh trắc", "biometric", "fingerprint",
-        "gps", "định vị", "location", "vị trí",
-        "tài khoản ngân hàng", "lịch sử giao dịch",
-        "sức khỏe", "bệnh án", "y tế", "hồ sơ y tế",
-        "tôn giáo", "xu hướng tình dục",
-        "dữ liệu cá nhân", "personal data", "gdpr", "pdpd",
-        "mống mắt", "iris", "adn", "dna", "giọng nói",
-        "lộ dữ liệu", "data breach", "rò rỉ", "bị tấn công", "bị hack",
-        "mật khẩu", "cccd", "căn cước",
+        "vân tay",
+        "khuôn mặt",
+        "sinh trắc",
+        "biometric",
+        "fingerprint",
+        "gps",
+        "định vị",
+        "location",
+        "vị trí",
+        "tài khoản ngân hàng",
+        "lịch sử giao dịch",
+        "sức khỏe",
+        "bệnh án",
+        "y tế",
+        "hồ sơ y tế",
+        "tôn giáo",
+        "xu hướng tình dục",
+        "dữ liệu cá nhân",
+        "personal data",
+        "gdpr",
+        "pdpd",
+        "mống mắt",
+        "iris",
+        "adn",
+        "dna",
+        "giọng nói",
+        "lộ dữ liệu",
+        "data breach",
+        "rò rỉ",
+        "bị tấn công",
+        "bị hack",
+        "mật khẩu",
+        "cccd",
+        "căn cước",
         "nghị định 356",
         # Dữ liệu cơ bản (Điều 3 NĐ356) — cũng thuộc phạm vi PDPD
-        "họ tên", "số điện thoại", "sđt", "ngày sinh", "địa chỉ",
-        "hình ảnh cá nhân", "tình trạng hôn nhân", "tài khoản số",
-        "khách hàng", "người dùng", "nhân viên",
+        "họ tên",
+        "số điện thoại",
+        "sđt",
+        "ngày sinh",
+        "địa chỉ",
+        "hình ảnh cá nhân",
+        "tình trạng hôn nhân",
+        "tài khoản số",
+        "khách hàng",
+        "người dùng",
+        "nhân viên",
     ]
 
     _DATA_LAW_KEYWORDS = [
-        "dữ liệu quan trọng", "dữ liệu cốt lõi", "trung tâm dữ liệu quốc gia",
-        "luật dữ liệu", "nghị định 165", "nd 165",
-        "lưu trữ nội địa", "data localization", "dữ liệu nhà nước",
-        "quản trị dữ liệu", "data governance", "hạ tầng dữ liệu",
+        "dữ liệu quan trọng",
+        "dữ liệu cốt lõi",
+        "trung tâm dữ liệu quốc gia",
+        "luật dữ liệu",
+        "nghị định 165",
+        "nd 165",
+        "lưu trữ nội địa",
+        "data localization",
+        "dữ liệu nhà nước",
+        "quản trị dữ liệu",
+        "data governance",
+        "hạ tầng dữ liệu",
     ]
 
     _BOND_KEYWORDS = [
-        "trái phiếu", "bond", "phát hành trái phiếu", "trái phiếu doanh nghiệp",
-        "chào bán", "nhà đầu tư chuyên nghiệp", "bảo lãnh thanh toán",
-        "nghị định 200", "nd 200", "thị trường trái phiếu",
+        "trái phiếu",
+        "bond",
+        "phát hành trái phiếu",
+        "trái phiếu doanh nghiệp",
+        "chào bán",
+        "nhà đầu tư chuyên nghiệp",
+        "bảo lãnh thanh toán",
+        "nghị định 200",
+        "nd 200",
+        "thị trường trái phiếu",
     ]
 
     _TAX_MGMT_KEYWORDS = [
-        "kê khai thuế", "nộp thuế", "hoàn thuế", "kiểm tra thuế", "thanh tra thuế",
-        "nợ thuế", "chậm nộp thuế", "thuế thu nhập doanh nghiệp", "thuế gtgt",
-        "nghị định 252", "nd 252", "luật quản lý thuế", "cơ quan thuế",
-        "thuế tndn", "thuế tncn", "hóa đơn điện tử",
+        "kê khai thuế",
+        "nộp thuế",
+        "hoàn thuế",
+        "kiểm tra thuế",
+        "thanh tra thuế",
+        "nợ thuế",
+        "chậm nộp thuế",
+        "thuế thu nhập doanh nghiệp",
+        "thuế gtgt",
+        "nghị định 252",
+        "nd 252",
+        "luật quản lý thuế",
+        "cơ quan thuế",
+        "thuế tndn",
+        "thuế tncn",
+        "hóa đơn điện tử",
     ]
 
     _TAX_REGISTER_KEYWORDS = [
-        "đăng ký thuế", "mã số thuế", "mst", "cấp mã số thuế",
-        "thay đổi thông tin thuế", "chấm dứt mã số thuế",
-        "thông tư 90", "tt 90", "nhà cung cấp nước ngoài",
-        "sàn thương mại điện tử", "đăng ký mst", "khai thay",
+        "đăng ký thuế",
+        "mã số thuế",
+        "mst",
+        "cấp mã số thuế",
+        "thay đổi thông tin thuế",
+        "chấm dứt mã số thuế",
+        "thông tư 90",
+        "tt 90",
+        "nhà cung cấp nước ngoài",
+        "sàn thương mại điện tử",
+        "đăng ký mst",
+        "khai thay",
     ]
 
     _SENSITIVE_KEYWORDS = [
-        "vân tay", "khuôn mặt", "sinh trắc", "biometric", "fingerprint",
-        "mống mắt", "iris", "adn", "dna", "giọng nói",
-        "gps", "định vị", "location", "vị trí địa lý", "tọa độ",
-        "tài khoản ngân hàng", "lịch sử giao dịch", "thông tin tín dụng",
-        "sức khỏe", "bệnh án", "hồ sơ y tế",
-        "tôn giáo", "xu hướng tình dục", "thông tin tội phạm",
-        "mật khẩu", "cccd", "căn cước công dân",
+        "vân tay",
+        "khuôn mặt",
+        "sinh trắc",
+        "biometric",
+        "fingerprint",
+        "mống mắt",
+        "iris",
+        "adn",
+        "dna",
+        "giọng nói",
+        "gps",
+        "định vị",
+        "location",
+        "vị trí địa lý",
+        "tọa độ",
+        "tài khoản ngân hàng",
+        "lịch sử giao dịch",
+        "thông tin tín dụng",
+        "sức khỏe",
+        "bệnh án",
+        "hồ sơ y tế",
+        "tôn giáo",
+        "xu hướng tình dục",
+        "thông tin tội phạm",
+        "mật khẩu",
+        "cccd",
+        "căn cước công dân",
     ]
 
     # ── Detect scenario ────────────────────────────────────────────────────
 
     def detect_scenario(self, user_input: str) -> ScenarioType:
         text = user_input.lower()
+
+        if "hợp đồng" in text and "phạt" in text:
+            return ScenarioType.VN_CONTRACT_PENALTY
 
         # Ưu tiên kiểm tra từ khoá đặc trưng nhất trước
         if any(kw in text for kw in self._TAX_REGISTER_KEYWORDS):
@@ -170,20 +227,41 @@ class MockSemanticParser:
         text = user_input.lower()
 
         is_sensitive = any(kw in text for kw in self._SENSITIVE_KEYWORDS)
-        data_type_biometric = any(kw in text for kw in [
-            "vân tay", "khuôn mặt", "sinh trắc", "biometric", "fingerprint",
-            "mống mắt", "iris", "adn", "dna", "giọng nói",
-        ])
-        data_type_location = any(kw in text for kw in [
-            "gps", "định vị", "location", "vị trí", "tọa độ",
-        ])
+        data_type_biometric = any(
+            kw in text
+            for kw in [
+                "vân tay",
+                "khuôn mặt",
+                "sinh trắc",
+                "biometric",
+                "fingerprint",
+                "mống mắt",
+                "iris",
+                "adn",
+                "dna",
+                "giọng nói",
+            ]
+        )
+        data_type_location = any(
+            kw in text
+            for kw in [
+                "gps",
+                "định vị",
+                "location",
+                "vị trí",
+                "tọa độ",
+            ]
+        )
 
         # Anti-hallucination: chỉ True khi có từ khoá TÍCH CỰC, không có từ khoá PHỦ ĐỊNH
         _negative = ["chưa", "không có", "thiếu", "chưa thiết lập", "chưa có", "không thiết lập"]
-        _has_negative_before = lambda kws: any(
-            any(neg in text[max(0, text.find(kw)-20):text.find(kw)] for neg in _negative)
-            for kw in kws if kw in text
-        )
+
+        def _has_negative_before(kws: list[str]) -> bool:
+            return any(
+                any(neg in text[max(0, text.find(kw) - 20) : text.find(kw)] for neg in _negative)
+                for kw in kws
+                if kw in text
+            )
 
         _access_kws = ["phân quyền", "access control", "rbac", "giới hạn truy cập", "quyền truy cập"]
         _access_positive = any(kw in text for kw in _access_kws)
@@ -193,17 +271,27 @@ class MockSemanticParser:
         _sec_kws = ["mã hóa", "encrypt", "aes", "tls", "ssl", "firewall", "bảo mật", "security measures"]
         has_security = any(kw in text for kw in _sec_kws)
 
-        is_cross_border = any(kw in text for kw in [
-            "aws", "azure", "gcp", "google cloud", "máy chủ nước ngoài",
-            "offshore", "nước ngoài", "cross-border", "singapore", "chuyển ra nước ngoài",
-            "lưu trữ nước ngoài", "server nước ngoài",
-        ])
+        is_cross_border = any(
+            kw in text
+            for kw in [
+                "aws",
+                "azure",
+                "gcp",
+                "google cloud",
+                "máy chủ nước ngoài",
+                "offshore",
+                "nước ngoài",
+                "cross-border",
+                "singapore",
+                "chuyển ra nước ngoài",
+                "lưu trữ nước ngoài",
+                "server nước ngoài",
+            ]
+        )
 
         # Số ngày nộp hồ sơ — nhiều pattern hơn
         dossier_days = 999
-        day_match = re.search(
-            r"(?:sau|trong|nộp hồ sơ sau|hồ sơ sau)\s*(\d+)\s*ngày", text
-        ) or re.search(
+        day_match = re.search(r"(?:sau|trong|nộp hồ sơ sau|hồ sơ sau)\s*(\d+)\s*ngày", text) or re.search(
             r"(\d+)\s*ngày\s*(?:sau|kể từ|từ khi|nộp|hồ sơ)", text
         )
         if day_match:
@@ -216,31 +304,49 @@ class MockSemanticParser:
         sensitive_count = 0
         count_matches = re.findall(r"([\d,\.]+)\s*(?:bản ghi|người dùng|khách hàng|nhân viên|record|user|người)", text)
         if count_matches:
-            counts = [int(m.replace(",", "").replace(".", "")) for m in count_matches if m.replace(",", "").replace(".", "").isdigit()]
+            counts = [
+                int(m.replace(",", "").replace(".", ""))
+                for m in count_matches
+                if m.replace(",", "").replace(".", "").isdigit()
+            ]
             if counts:
                 if is_sensitive:
                     sensitive_count = counts[0]
                 else:
                     basic_count = counts[0]
 
-        ns_assessed = any(kw in text for kw in [
-            "đánh giá an ninh quốc gia", "national security assessment", "an ninh quốc gia",
-        ])
+        ns_assessed = any(
+            kw in text
+            for kw in [
+                "đánh giá an ninh quốc gia",
+                "national security assessment",
+                "an ninh quốc gia",
+            ]
+        )
 
-        is_breach = any(kw in text for kw in [
-            "lộ dữ liệu", "rò rỉ", "data breach", "bị tấn công", "bị hack",
-            "mất dữ liệu", "tấn công mạng", "unauthorized access", "sự cố bảo mật",
-            "bị xâm nhập", "đánh cắp dữ liệu",
-        ])
+        is_breach = any(
+            kw in text
+            for kw in [
+                "lộ dữ liệu",
+                "rò rỉ",
+                "data breach",
+                "bị tấn công",
+                "bị hack",
+                "mất dữ liệu",
+                "tấn công mạng",
+                "unauthorized access",
+                "sự cố bảo mật",
+                "bị xâm nhập",
+                "đánh cắp dữ liệu",
+            ]
+        )
 
         notice_hours = 999
         if is_breach:
             # Pattern: "thông báo sau X giờ" hoặc "X giờ sau đó thông báo"
             hour_match = re.search(
                 r"(?:thông báo sau|sau|báo cáo sau)\s*(\d+)\s*(?:giờ|tiếng|hours?)", text
-            ) or re.search(
-                r"(\d+)\s*(?:giờ|tiếng|hours?)\s*(?:sau|thông báo|notify|report)", text
-            )
+            ) or re.search(r"(\d+)\s*(?:giờ|tiếng|hours?)\s*(?:sau|thông báo|notify|report)", text)
             if hour_match:
                 notice_hours = int(hour_match.group(1))
             elif any(kw in text for kw in ["thông báo ngay", "thông báo trong vòng 24", "báo ngay"]):
@@ -249,7 +355,7 @@ class MockSemanticParser:
         retention_match = re.search(
             r"(\d+)\s*năm\s*(?:lưu|giữ|bảo quản|retain|lưu trữ)"
             r"|(?:lưu trữ|giữ|lưu)\s*(?:trong|tối thiểu)?\s*(\d+)\s*năm",
-            text
+            text,
         )
         if retention_match:
             retention_years = int(retention_match.group(1) or retention_match.group(2))
@@ -279,25 +385,59 @@ class MockSemanticParser:
         """NghiDinh_165_2025.md — Luật Dữ liệu."""
         text = user_input.lower()
         return ParsedVNDataLaw(
-            is_important_data=any(kw in text for kw in [
-                "dữ liệu quan trọng", "dữ liệu cốt lõi", "hạ tầng quan trọng", "an ninh quốc gia",
-            ]),
+            is_important_data=any(
+                kw in text
+                for kw in [
+                    "dữ liệu quan trọng",
+                    "dữ liệu cốt lõi",
+                    "hạ tầng quan trọng",
+                    "an ninh quốc gia",
+                ]
+            ),
             is_core_data="dữ liệu cốt lõi" in text,
-            is_stored_domestically=any(kw in text for kw in [
-                "lưu tại việt nam", "máy chủ trong nước", "data center việt nam", "lưu nội địa",
-            ]),
-            has_data_governance=any(kw in text for kw in [
-                "quản trị dữ liệu", "data governance", "chính sách dữ liệu",
-            ]),
-            has_audit_mechanism=any(kw in text for kw in [
-                "kiểm toán", "audit", "nhật ký", "log hệ thống",
-            ]),
-            is_shared_to_foreign=any(kw in text for kw in [
-                "chia sẻ nước ngoài", "cung cấp cho nước ngoài", "foreign", "quốc tế",
-            ]),
-            foreign_share_approved=any(kw in text for kw in [
-                "đã được phê duyệt", "được chấp thuận", "có giấy phép",
-            ]),
+            is_stored_domestically=any(
+                kw in text
+                for kw in [
+                    "lưu tại việt nam",
+                    "máy chủ trong nước",
+                    "data center việt nam",
+                    "lưu nội địa",
+                ]
+            ),
+            has_data_governance=any(
+                kw in text
+                for kw in [
+                    "quản trị dữ liệu",
+                    "data governance",
+                    "chính sách dữ liệu",
+                ]
+            ),
+            has_audit_mechanism=any(
+                kw in text
+                for kw in [
+                    "kiểm toán",
+                    "audit",
+                    "nhật ký",
+                    "log hệ thống",
+                ]
+            ),
+            is_shared_to_foreign=any(
+                kw in text
+                for kw in [
+                    "chia sẻ nước ngoài",
+                    "cung cấp cho nước ngoài",
+                    "foreign",
+                    "quốc tế",
+                ]
+            ),
+            foreign_share_approved=any(
+                kw in text
+                for kw in [
+                    "đã được phê duyệt",
+                    "được chấp thuận",
+                    "có giấy phép",
+                ]
+            ),
             description=user_input[:150],
             confidence=0.75,
             raw_input=user_input,
@@ -310,17 +450,19 @@ class MockSemanticParser:
         amount = 0.0
         if amount_match:
             val = float(amount_match.group(1).replace(",", ""))
-            amount = val if "tỷ" in text[amount_match.start():amount_match.end()+5] else val / 1000
+            amount = val if "tỷ" in text[amount_match.start() : amount_match.end() + 5] else val / 1000
 
         disc_match = re.search(r"(\d+)\s*ngày\s*(?:sau|công bố|thông báo)", text)
         disc_days = int(disc_match.group(1)) if disc_match else 999
 
         # Anti-hallucination: kiểm tra phủ định trước khi set True
         _negative = ["chưa", "không", "thiếu", "chưa được", "chưa có"]
+
         def _has_neg(kws: list[str]) -> bool:
             return any(
-                any(neg in text[max(0, text.find(kw)-15):text.find(kw)] for neg in _negative)
-                for kw in kws if kw in text
+                any(neg in text[max(0, text.find(kw) - 15) : text.find(kw)] for neg in _negative)
+                for kw in kws
+                if kw in text
             )
 
         _audit_kws = ["kiểm toán", "audit", "bctc"]
@@ -332,13 +474,19 @@ class MockSemanticParser:
             is_issuance=any(kw in text for kw in ["phát hành", "chào bán", "issuance"]),
             is_domestic=not any(kw in text for kw in ["quốc tế", "international", "nước ngoài"]),
             has_audited_financial=has_audited,
-            meets_equity_requirement=any(kw in text for kw in ["đủ vốn", "vốn chủ sở hữu đáp ứng", "đáp ứng điều kiện vốn"]),
+            meets_equity_requirement=any(
+                kw in text for kw in ["đủ vốn", "vốn chủ sở hữu đáp ứng", "đáp ứng điều kiện vốn"]
+            ),
             has_payment_guarantee=any(kw in text for kw in ["bảo lãnh", "tài sản đảm bảo", "guarantee"]),
             disclosure_done=any(kw in text for kw in ["đã công bố", "công bố thông tin", "disclosure"]),
             disclosure_days=disc_days,
-            sold_to_professional_investors_only=any(kw in text for kw in [
-                "nhà đầu tư chuyên nghiệp", "professional investor",
-            ]),
+            sold_to_professional_investors_only=any(
+                kw in text
+                for kw in [
+                    "nhà đầu tư chuyên nghiệp",
+                    "professional investor",
+                ]
+            ),
             issuance_amount_billion_vnd=amount,
             description=user_input[:150],
             confidence=0.75,
@@ -362,7 +510,7 @@ class MockSemanticParser:
         overdue_match = re.search(
             r"(\d+)\s*ngày\s*(?:chậm|quá hạn|trễ)"
             r"|(?:chậm|trễ|quá hạn)\s*(\d+)\s*ngày",
-            text
+            text,
         )
         if overdue_match:
             days_overdue = int(overdue_match.group(1) or overdue_match.group(2))
@@ -372,26 +520,31 @@ class MockSemanticParser:
         def parse_vietnamese_tax_amounts(t: str):
             refund_amount = 0.0
             debt_amount = 0.0
-            t_clean = t.lower().replace('.', '').replace(',', '')
-            
-            refund_match = re.search(r'(?:hoàn\s+thuế|hoàn|đề\s+nghị\s+hoàn)\s*(?:gtgt\s*)?(\d+)\s*(triệu|tỷ|đ|đồng|vnd)?', t_clean)
+            t_clean = t.lower().replace(".", "").replace(",", "")
+
+            refund_match = re.search(
+                r"(?:hoàn\s+thuế|hoàn|đề\s+nghị\s+hoàn)\s*(?:gtgt\s*)?(\d+)\s*(triệu|tỷ|đ|đồng|vnd)?", t_clean
+            )
             if refund_match:
                 val = int(refund_match.group(1))
                 unit = refund_match.group(2)
-                if unit == 'tỷ':
+                if unit == "tỷ":
                     refund_amount = float(val * 1000)
-                elif unit == 'triệu' or not unit:
+                elif unit == "triệu" or not unit:
                     refund_amount = float(val // 1000000 if val >= 1000000 else val)
-            
-            debt_match = re.search(r'(?:nợ\s+thuế|nợ|chưa\s+thanh\s+toán|nợ\s+chưa\s+thanh\s+toán)\s*(?:là\s*)?(\d+)\s*(triệu|tỷ|đ|đồng|vnd)?', t_clean)
+
+            debt_match = re.search(
+                r"(?:nợ\s+thuế|nợ|chưa\s+thanh\s+toán|nợ\s+chưa\s+thanh\s+toán)\s*(?:là\s*)?(\d+)\s*(triệu|tỷ|đ|đồng|vnd)?",
+                t_clean,
+            )
             if debt_match:
                 val = int(debt_match.group(1))
                 unit = debt_match.group(2)
-                if unit == 'tỷ':
+                if unit == "tỷ":
                     debt_amount = float(val * 1000)
-                elif unit == 'triệu' or not unit:
+                elif unit == "triệu" or not unit:
                     debt_amount = float(val // 1000000 if val >= 1000000 else val)
-                    
+
             return refund_amount, debt_amount
 
         refund_amt, debt_amt = parse_vietnamese_tax_amounts(text)
@@ -429,15 +582,34 @@ class MockSemanticParser:
         days_overdue = int(overdue_match.group(1)) if overdue_match else 0
 
         # Phát hiện nhà cung cấp nước ngoài / sàn TMĐT
-        is_foreign_supplier = any(kw in text for kw in [
-            "nhà cung cấp nước ngoài", "foreign supplier", "ncc ngoại",
-            "shopee", "tiktok", "facebook", "google", "netflix", "amazon",
-            "nền tảng số nước ngoài", "công ty nước ngoài",
-        ])
-        is_ecommerce_platform = any(kw in text for kw in [
-            "sàn tmđt", "sàn thương mại điện tử", "e-commerce platform", "khai thay",
-            "shopee", "tiktok shop", "lazada",
-        ])
+        is_foreign_supplier = any(
+            kw in text
+            for kw in [
+                "nhà cung cấp nước ngoài",
+                "foreign supplier",
+                "ncc ngoại",
+                "shopee",
+                "tiktok",
+                "facebook",
+                "google",
+                "netflix",
+                "amazon",
+                "nền tảng số nước ngoài",
+                "công ty nước ngoài",
+            ]
+        )
+        is_ecommerce_platform = any(
+            kw in text
+            for kw in [
+                "sàn tmđt",
+                "sàn thương mại điện tử",
+                "e-commerce platform",
+                "khai thay",
+                "shopee",
+                "tiktok shop",
+                "lazada",
+            ]
+        )
 
         # Xác định has_tax_code:
         # - "cần đăng ký", "đang đăng ký", "nộp hồ sơ đăng ký", "tiến hành đăng ký"
@@ -445,16 +617,30 @@ class MockSemanticParser:
         # - "chưa có mst", "chưa đăng ký", "không đăng ký", "từ chối đăng ký"
         #   → Vi phạm = không có MST
         # - "đã có mst", "có mã số thuế" → đã có rồi
-        violation_keywords = ["chưa có mst", "chưa đăng ký", "không đăng ký",
-                              "từ chối đăng ký", "bỏ qua đăng ký", "không có mã số thuế"]
-        compliance_keywords = ["cần đăng ký", "đang đăng ký", "nộp hồ sơ đăng ký",
-                               "tiến hành đăng ký", "thực hiện đăng ký", "đăng ký mã số thuế",
-                               "đã có mst", "có mã số thuế", "mst hiện tại"]
+        violation_keywords = [
+            "chưa có mst",
+            "chưa đăng ký",
+            "không đăng ký",
+            "từ chối đăng ký",
+            "bỏ qua đăng ký",
+            "không có mã số thuế",
+        ]
+        compliance_keywords = [
+            "cần đăng ký",
+            "đang đăng ký",
+            "nộp hồ sơ đăng ký",
+            "tiến hành đăng ký",
+            "thực hiện đăng ký",
+            "đăng ký mã số thuế",
+            "đã có mst",
+            "có mã số thuế",
+            "mst hiện tại",
+        ]
 
         if any(kw in text for kw in violation_keywords) or days_overdue > 0:
             has_tax_code = False  # Vi phạm rõ ràng
         elif any(kw in text for kw in compliance_keywords):
-            has_tax_code = True   # Đang tuân thủ quy trình
+            has_tax_code = True  # Đang tuân thủ quy trình
         else:
             has_tax_code = any(kw in text for kw in ["đã có mst", "có mã số thuế", "mst hiện tại"])
 
@@ -470,6 +656,23 @@ class MockSemanticParser:
             raw_input=user_input,
         )
 
+    def parse_vn_contract_penalty(self, user_input: str) -> ParsedVNContractPenalty:
+        """LuatThuongMai_2005_Dieu301.md — penalty cap (8%)."""
+        text = user_input.lower()
+        amounts = [(m.start(), _to_vnd(m.group(1), m.group(2))) for m in _MONEY_RE.finditer(text)]
+        phat_pos = text.find("phạt")
+        value = next((a for pos, a in amounts if pos < phat_pos), 0) if phat_pos >= 0 else 0
+        penalty = next((a for pos, a in amounts if pos > phat_pos), 0) if phat_pos >= 0 else 0
+        pct = re.search(r"phạt[^%]{0,40}?(\d+(?:[.,]\d+)?)\s*%", text)
+        if pct and value:
+            penalty = round(value * float(pct.group(1).replace(",", ".")) / 100)
+        return ParsedVNContractPenalty(
+            contract_value_vnd=value,
+            penalty_amount_vnd=penalty,
+            description=user_input[:150],
+            confidence=0.75,
+            raw_input=user_input,
+        )
 
     def explain_result(self, original_request: str, status: str, violations: list) -> str:
         """Tạo báo cáo Audit Trail bằng tiếng Việt (không dùng ANSI — dành cho UI web)."""
@@ -514,15 +717,17 @@ class MockSemanticParser:
         if is_compliant:
             lines.append("   • Phán quyết: SAT — TUÂN THỦ")
             lines.append("   • Hành động: CHO PHÉP thực thi")
-            lines.extend([
-                "",
-                "3) Nhận xét",
-                "   Hệ thống không phát hiện vi phạm. Các biện pháp bảo vệ / "
-                "điều kiện pháp lý yêu cầu đã được đáp ứng.",
-                "",
-                "4) Hành động của TrustAgent",
-                "   Cho phép luồng xử lý tiếp tục.",
-            ])
+            lines.extend(
+                [
+                    "",
+                    "3) Nhận xét",
+                    "   Hệ thống không phát hiện vi phạm. Các biện pháp bảo vệ / "
+                    "điều kiện pháp lý yêu cầu đã được đáp ứng.",
+                    "",
+                    "4) Hành động của TrustAgent",
+                    "   Cho phép luồng xử lý tiếp tục.",
+                ]
+            )
         else:
             lines.append("   • Phán quyết: UNSAT — VI PHẠM")
             lines.append("   • Hành động: CHẶN thực thi ngay")
@@ -538,166 +743,91 @@ class MockSemanticParser:
                 bullets.append("Phát hiện vi phạm quy định pháp luật liên quan.")
             for i, b in enumerate(bullets, 1):
                 lines.append(f"   {i}. {b}")
-            lines.extend([
-                "",
-                "4) Hành động của TrustAgent",
-                "   Đã chặn luồng dữ liệu / giao dịch để giảm rủi ro pháp lý "
-                "và xử phạt hành chính cho doanh nghiệp.",
-            ])
+            lines.extend(
+                [
+                    "",
+                    "4) Hành động của TrustAgent",
+                    "   Đã chặn luồng dữ liệu / giao dịch để giảm rủi ro pháp lý "
+                    "và xử phạt hành chính cho doanh nghiệp.",
+                ]
+            )
 
         return "\n".join(lines)
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Gemini Parser — dùng khi có GEMINI_API_KEY
-# ─────────────────────────────────────────────────────────────────────────────
-class GeminiSemanticParser:
-    """Parser thực sự dùng Gemini API. Tự động fallback sang MockParser nếu lỗi."""
+_KEYWORD = KeywordParser()
 
-    def __init__(self, api_key: str, model: str = "gemini-1.5-flash-latest") -> None:
-        self._model_name = model
-        self._mock = MockSemanticParser()
-        self._client = None
-        try:
-            import google.generativeai as genai
-            genai.configure(api_key=api_key)
-            self._client = genai.GenerativeModel(
-                model_name=model,
-                system_instruction=SYSTEM_PROMPT,
-                generation_config={"temperature": 0.0, "response_mime_type": "application/json"},
-            )
-            logger.info(f"Gemini parser initialized: {model}")
-        except ImportError:
-            logger.warning("google-generativeai not installed. Using MockParser.")
-        except Exception as e:
-            logger.warning(f"Gemini init failed: {e}. Using MockParser.")
-
-    def _call_gemini(self, prompt: str) -> dict[str, Any]:
-        if self._client is None:
-            raise RuntimeError("Gemini client not available")
-        response = self._client.generate_content(prompt)
-        return _extract_json(response.text)
-
-    def detect_scenario(self, user_input: str) -> ScenarioType:
-        if self._client is None:
-            return self._mock.detect_scenario(user_input)
-        try:
-            prompt = DETECT_SCENARIO_PROMPT.format(user_input=user_input)
-            data = self._call_gemini(prompt)
-            return ScenarioType(data.get("scenario_type", "unknown"))
-        except Exception as e:
-            logger.warning(f"Gemini detect_scenario failed: {e}. Falling back.")
-            return self._mock.detect_scenario(user_input)
-
-    def parse_vn_data_protection(self, user_input: str) -> ParsedVNDataProtection:
-        if self._client is None:
-            return self._mock.parse_vn_data_protection(user_input)
-        try:
-            prompt = VN_DATA_PROTECTION_EXTRACT_PROMPT.format(user_input=user_input)
-            data = self._call_gemini(prompt)
-            data["raw_input"] = user_input
-            return ParsedVNDataProtection(**data)
-        except Exception as e:
-            logger.warning(f"Gemini parse_dp failed: {e}. Falling back.")
-            return self._mock.parse_vn_data_protection(user_input)
-
-    def explain_result(self, original_request: str, status: str, violations: list) -> str:
-        return self._mock.explain_result(original_request, status, violations)
+_LLM_SYSTEM = (
+    "Bạn trích xuất dữ kiện từ mô tả hoạt động doanh nghiệp để đưa vào bộ kiểm chứng Z3. "
+    "KHÔNG kết luận tuân thủ hay vi phạm. Chỉ điền trường khi câu nói rõ; không chắc thì để null. "
+    "Chỉ trả về một JSON object."
+)
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# SemanticParser — Public Interface
-# ─────────────────────────────────────────────────────────────────────────────
+def _llm_prompt(text: str) -> str:
+    schemas = {
+        scenario.value: {
+            name: field.description or ""
+            for name, field in model.model_fields.items()
+            if name not in {"description", "confidence", "raw_input"}
+        }
+        for scenario, model in SCENARIO_MODELS.items()
+    }
+    lines = [
+        f"Chọn scenario_type trong: {', '.join([*schemas, 'unknown'])}.",
+        "Trường dữ kiện theo từng scenario (tên: ý nghĩa):",
+        json.dumps(schemas, ensure_ascii=False),
+        'Trả về: {"scenario_type": "...", "facts": {...}}',
+        f"Mô tả: {json.dumps(text, ensure_ascii=False)}",
+    ]
+    return "\n".join(lines)
+
+
+@dataclass(frozen=True)
+class ParseOutcome:
+    result: ParseResult
+    extraction_mode: str  # "llm" | "keyword"
+
+
 class SemanticParser:
-    """
-    Public interface của Semantic Parsing Layer.
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
 
-    Hỗ trợ 5 bộ luật từ bộ legal_data của TrustAgent.
-    Tự động chọn GeminiSemanticParser hoặc MockSemanticParser.
+    def parse(self, text: str) -> ParseOutcome:
+        if self._settings.llm_enabled:
+            try:
+                return ParseOutcome(self._parse_llm(text), "llm")
+            except (LLMUnavailable, ValidationError, ValueError, TypeError) as exc:
+                logger.warning("LLM extraction failed (%s); using keyword parser", type(exc).__name__)
+        return ParseOutcome(self._parse_keyword(text), "keyword")
 
-    Sử dụng:
-        parser = SemanticParser.from_config()
-        result = parser.parse("Công ty phát hành trái phiếu 100 tỷ chưa kiểm toán")
-        # result.scenario_type == ScenarioType.VN_BOND
-        # result.to_z3_data() == {"is_issuance": True, "has_audited_financial": False, ...}
-    """
+    def _parse_llm(self, text: str) -> ParseResult:
+        data = generate_json(_llm_prompt(text), self._settings, system_instruction=_LLM_SYSTEM)
+        scenario = ScenarioType(data.get("scenario_type", "unknown"))
+        if scenario == ScenarioType.UNKNOWN:
+            return ParseResult(scenario_type=scenario)
+        facts = data.get("facts") or {}
+        if not isinstance(facts, dict):
+            raise ValueError("facts must be an object")
+        model = SCENARIO_MODELS[scenario]
+        clean = {k: v for k, v in facts.items() if k in model.model_fields and v is not None}
+        parsed = model(**clean, raw_input=text)
+        return ParseResult(scenario_type=scenario, **{scenario.value: parsed})
 
-    def __init__(self, api_key: str = "", model: str = "gemini-1.5-flash-latest") -> None:
-        if api_key:
-            self._backend: GeminiSemanticParser | MockSemanticParser = GeminiSemanticParser(api_key, model)
-        else:
-            logger.info("No GEMINI_API_KEY — using MockSemanticParser for development")
-            self._backend = MockSemanticParser()
+    def _parse_keyword(self, text: str) -> ParseResult:
+        scenario = _KEYWORD.detect_scenario(text)
+        extract = {
+            ScenarioType.VN_DATA_PROTECTION: _KEYWORD.parse_vn_data_protection,
+            ScenarioType.VN_DATA_LAW: _KEYWORD.parse_vn_data_law,
+            ScenarioType.VN_BOND: _KEYWORD.parse_vn_bond,
+            ScenarioType.VN_TAX_MGMT: _KEYWORD.parse_vn_tax_mgmt,
+            ScenarioType.VN_TAX_REGISTER: _KEYWORD.parse_vn_tax_register,
+            ScenarioType.VN_CONTRACT_PENALTY: _KEYWORD.parse_vn_contract_penalty,
+        }.get(scenario)
+        if extract is None:
+            return ParseResult(scenario_type=ScenarioType.UNKNOWN)
+        return ParseResult(scenario_type=scenario, **{scenario.value: extract(text)})
 
-    @classmethod
-    def from_config(cls) -> "SemanticParser":
-        try:
-            from forensics.config import get_settings
-            settings = get_settings()
-            return cls(api_key=settings.gemini_api_key, model=settings.gemini_model)
-        except Exception:
-            return cls()
 
-    def parse(self, user_input: str) -> ParseResult:
-        """
-        Pipeline chính: NL input → ParseResult → Z3 kiểm chứng.
-
-        Input:  Mô tả hoạt động doanh nghiệp bằng tiếng Việt / Anh
-        Output: ParseResult sẵn sàng đưa vào Z3
-        """
-        if not user_input or not user_input.strip():
-            return ParseResult(
-                scenario_type=ScenarioType.UNKNOWN,
-                parse_error="Input rỗng — vui lòng mô tả hoạt động cần kiểm chứng",
-            )
-
-        try:
-            scenario = self._backend.detect_scenario(user_input)
-            mock = self._backend if isinstance(self._backend, MockSemanticParser) else self._backend._mock
-
-            if scenario == ScenarioType.VN_DATA_PROTECTION:
-                return ParseResult(
-                    scenario_type=scenario,
-                    vn_data_protection=mock.parse_vn_data_protection(user_input),
-                )
-            elif scenario == ScenarioType.VN_DATA_LAW:
-                return ParseResult(
-                    scenario_type=scenario,
-                    vn_data_law=mock.parse_vn_data_law(user_input),
-                )
-            elif scenario == ScenarioType.VN_BOND:
-                return ParseResult(
-                    scenario_type=scenario,
-                    vn_bond=mock.parse_vn_bond(user_input),
-                )
-            elif scenario == ScenarioType.VN_TAX_MGMT:
-                return ParseResult(
-                    scenario_type=scenario,
-                    vn_tax_mgmt=mock.parse_vn_tax_mgmt(user_input),
-                )
-            elif scenario == ScenarioType.VN_TAX_REGISTER:
-                return ParseResult(
-                    scenario_type=scenario,
-                    vn_tax_register=mock.parse_vn_tax_register(user_input),
-                )
-            else:
-                return ParseResult(
-                    scenario_type=ScenarioType.UNKNOWN,
-                    parse_error=(
-                        "Không nhận diện được kịch bản pháp lý. "
-                        "Hệ thống hỗ trợ: bảo vệ dữ liệu cá nhân (NĐ356), "
-                        "luật dữ liệu (NĐ165), trái phiếu DN (NĐ200), "
-                        "quản lý thuế (NĐ252), đăng ký thuế (TT90)."
-                    ),
-                )
-
-        except Exception as e:
-            logger.error(f"SemanticParser.parse failed: {e}")
-            return ParseResult(
-                scenario_type=ScenarioType.UNKNOWN,
-                parse_error=str(e),
-            )
-
-    def explain_result(self, original_request: str, status: str, violations: list) -> str:
-        """Tạo AUDIT TRAIL LOG theo format nghiêm ngặt từ kết quả Z3."""
-        return self._backend.explain_result(original_request, status, violations)
+def explain_result(original_request: str, status: str, violations: list) -> str:
+    return _KEYWORD.explain_result(original_request, status, violations)
