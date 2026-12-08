@@ -19,7 +19,7 @@ A user submits a Vietnamese description and gets back one of four statuses: `vio
 
 Preconditions: a healthy run; body files written as UTF-8.
 
-- **Violation.** Body `{"user_input":"Doanh nghiệp chậm nộp thuế 10 ngày, liên hệ 0912345678"}`. Run `C call POST /api/v1/forensics/verify --json-file late.json --save verify-violation`. 200, `status` `violation`, `violations[0].rule` `TAX-LATE-PAYMENT`, `legal_reference` names Điều 26 Nghị định 252/2026/NĐ-CP.
+- **Violation.** Body `{"user_input":"Doanh nghiệp chậm nộp thuế 10 ngày, liên hệ 0900000000"}`. Run `C call POST /api/v1/forensics/verify --json-file late.json --save verify-violation`. 200, `status` `violation`, `violations[0].rule` `TAX-LATE-PAYMENT`, `legal_reference` names Điều 26 Nghị định 252/2026/NĐ-CP.
 - **Needs review.** Body `{"user_input":"Hợp đồng mua bán trị giá 500 triệu, phạt vi phạm 30 triệu"}`. 200, `status` `needs_review`, `missing_facts[0].fact` `breached_value_vnd` with a Vietnamese question.
 - **Compliant.** Body `{"user_input":"Hệ thống chấm công bằng vân tay nhân viên, có phân quyền truy cập và mã hóa AES-256"}`. 200, `status` `compliant`, `violations` empty.
 - **Out of scope.** Body `{"user_input":"Công ty muốn mở rộng sang Hàn Quốc"}`. 200, `status` `out_of_scope`.

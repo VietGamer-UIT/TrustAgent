@@ -128,6 +128,7 @@ def launch(args: argparse.Namespace) -> int:
         "RATE_LIMIT_PER_MINUTE": "60",
         "MAX_REQUEST_BYTES": "65536",
         "REQUEST_TIMEOUT_S": "30",
+        "Z3_TIMEOUT_MS": "5000",
     }
     cmd = [PY, "-m", "uvicorn", "main:app", "--port", str(api_port)]
     api = _spawn(cmd, ROOT / "Backend", env, d / "api.log")
@@ -141,17 +142,17 @@ def launch(args: argparse.Namespace) -> int:
         if not npm:
             print("SKIPPED: npm not installed, no frontend")
         else:
-            if not (fe / ".next" / "BUILD_ID").exists():
-                with (d / "build.log").open("w", encoding="utf-8") as out:
-                    built = subprocess.run(
-                        [npm, "run", "build"],
-                        cwd=fe,
-                        env={**os.environ, "BACKEND_URL": state["api"]},
-                        stdout=out,
-                        stderr=subprocess.STDOUT,
-                    )
-                if built.returncode != 0:
-                    return _fail(d, state, "frontend build failed", d / "build.log")
+            # Always rebuild: a build left from earlier code would verify the wrong proxy.
+            with (d / "build.log").open("w", encoding="utf-8") as out:
+                built = subprocess.run(
+                    [npm, "run", "build"],
+                    cwd=fe,
+                    env={**os.environ, "BACKEND_URL": state["api"]},
+                    stdout=out,
+                    stderr=subprocess.STDOUT,
+                )
+            if built.returncode != 0:
+                return _fail(d, state, "frontend build failed", d / "build.log")
             ui_port = _free_port()
             state["ui"] = f"http://127.0.0.1:{ui_port}"
             state["ui_user"], state["ui_password"] = "verify", secrets.token_urlsafe(16)
@@ -226,9 +227,7 @@ def call(args: argparse.Namespace) -> int:
     path = "/" + args.path.lstrip("/")
     status, resp_headers, resp = _http(args.method.upper(), base + path, body, headers)
     text = resp.decode("utf-8", errors="replace")
-    print(status)
-    print(text)
-    if args.save:
+    if args.save:  # evidence first, so a console that cannot print it never loses it
         shown = {k: ("<redacted>" if k.lower() in ("x-api-key", "authorization") else v) for k, v in headers.items()}
         record = {
             "request": {
@@ -241,7 +240,10 @@ def call(args: argparse.Namespace) -> int:
         }
         out = d / "evidence" / f"{args.save}.json"
         out.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"saved {out}")
+    print(status)
+    print(text)
+    if args.save:
+        print(f"saved {d / 'evidence' / f'{args.save}.json'}")
     return 0
 
 
@@ -257,6 +259,8 @@ def stop(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
+    # Responses are Vietnamese; a cp1252 console or a pipe on Windows would raise UnicodeEncodeError.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("launch")
