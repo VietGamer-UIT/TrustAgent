@@ -48,5 +48,5 @@ export function proxy(req: NextRequest) {
 
 export const config = {
   // /healthz stays open so the hosting platform can check the service.
-  matcher: ['/((?!healthz$|_next/static|_next/image|favicon.ico).*)'],
+  matcher: ['/((?!healthz$|_next/static/|_next/image$|favicon\.ico$).*)'],
 }

@@ -267,6 +267,8 @@ def _frontend_e2e(npm: str, fe: Path, password: str) -> None:
             return
         checks = {
             "no auth -> 401": _request("GET", base + "/")[0] == 401,
+            "lookalike static path needs auth": _request("GET", base + "/_next/staticfoo")[0] == 401,
+            "healthz open": _request("GET", base + "/healthz")[0] == 200,
             "wrong password -> 401": _request("GET", base + "/", headers={"Authorization": "Basic dmVyaWZ5Ong="})[0]
             == 401,
             "auth (UTF-8 password) -> 200": _request("GET", base + "/", headers=auth)[0] == 200,
