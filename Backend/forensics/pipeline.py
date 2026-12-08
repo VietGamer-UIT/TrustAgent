@@ -60,14 +60,16 @@ class AuditPipeline:
         evaluation = evaluate(parsed.scenario, parsed.facts, _left_ms(deadline))
         facts = parsed.facts
         unconfirmed = False
-        # LLM-proposed facts may raise a violation or a question, but not clear a text on their own: when the
-        # keyword facts alone prove a violation, that stands; when they leave it open, the answer is a question.
-        if evaluation.status == Status.COMPLIANT and parsed.keyword_facts not in (None, parsed.facts):
+        # LLM-proposed facts may raise a violation or a question, but never outweigh the keyword facts: a
+        # violation the keyword facts alone prove stands whatever the merged facts say, and a text the keyword
+        # facts leave open is a question, not compliant.
+        if parsed.keyword_facts not in (None, parsed.facts) and evaluation.status != Status.VIOLATION:
             by_keywords = evaluate(parsed.scenario, parsed.keyword_facts, _left_ms(deadline))
-            if by_keywords.status != Status.COMPLIANT:
+            if by_keywords.status == Status.VIOLATION:
                 evaluation, facts = by_keywords, parsed.keyword_facts
-                if evaluation.status != Status.VIOLATION:
-                    evaluation.status, unconfirmed = Status.NEEDS_REVIEW, True
+            elif evaluation.status == Status.COMPLIANT and by_keywords.status != Status.COMPLIANT:
+                evaluation, facts = by_keywords, parsed.keyword_facts
+                evaluation.status, unconfirmed = Status.NEEDS_REVIEW, True
         known = facts.model_dump(exclude_none=True) if facts is not None else {}
         return Section(evaluation, known, unconfirmed)
 

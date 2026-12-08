@@ -94,7 +94,9 @@ LATE = "Công ty chậm nộp thuế 10 ngày."
 def test_the_llm_cannot_clear_a_late_payment(monkeypatch, llm_pipeline, proposal):
     answer(monkeypatch, proposal)
     out = llm_pipeline.run(LATE)
-    assert out.status in ("violation", "needs_review")
+    # The keyword facts alone prove the late payment, so no LLM answer can soften it to a question.
+    assert out.status == "violation"
+    assert [v["rule"] for v in out.violations] == ["TAX-LATE-PAYMENT"]
 
 
 def test_llm_only_facts_cannot_make_a_text_compliant(monkeypatch, llm_pipeline):
