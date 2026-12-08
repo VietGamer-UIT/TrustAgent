@@ -2,7 +2,7 @@
 
 **TrustAgent** is a Neuro-Symbolic platform designed to combine Large Language Models (LLMs) and deterministic solvers (like the Z3 Theorem Prover) for document auditing, legal verification, and advanced decision-making pipelines.
 
-*Author: Đoàn Hoàng Việt (Việt Gamer)*
+*Author: Đoàn Hoàng Việt*
 
 ---
 

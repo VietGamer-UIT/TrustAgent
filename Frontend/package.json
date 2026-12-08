@@ -1,7 +1,7 @@
 {
   "name": "trustagent",
   "version": "1.0.0",
-  "description": "TrustAgent by Đoàn Hoàng Việt (Việt Gamer)",
+  "description": "TrustAgent by Đoàn Hoàng Việt",
   "private": true,
   "scripts": {
     "dev": "next dev --port 3000",

@@ -126,7 +126,7 @@ export function Sidebar() {
           <span>TrustAgent</span>
         </a>
         <p className="mt-1 px-2 text-[10px] text-muted-foreground/60">
-          © Đoàn Hoàng Việt (Việt Gamer)
+          © Đoàn Hoàng Việt
         </p>
       </div>
     </aside>

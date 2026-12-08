@@ -1,6 +1,6 @@
 // =============================================================================
 // TrustAgent :: API Client
-// Bản quyền: TrustAgent bởi Đoàn Hoàng Việt (Việt Gamer)
+// Bản quyền: TrustAgent bởi Đoàn Hoàng Việt
 // =============================================================================
 
 import axios, { AxiosError } from 'axios'

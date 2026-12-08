@@ -88,7 +88,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <div className="min-w-0">
               <p className="truncate text-sm font-medium text-slate-200">TrustAgent</p>
               <p className="truncate text-[11px] text-slate-500">
-                Đoàn Hoàng Việt (Việt Gamer)
+                Đoàn Hoàng Việt
               </p>
             </div>
           </div>
