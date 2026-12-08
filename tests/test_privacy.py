@@ -30,6 +30,30 @@ from forensics.privacy import PLACEHOLDERS, redact_pii
         ("gọi 0084912345678", "0084912345678"),
         ("gọi +84 (0) 912 345 678", "912 345 678"),
         ("tổng đài 028 3822 1234", "028 3822 1234"),
+        # A following word that starts like a money unit is not a unit.
+        ("CCCD 079203001234 tỉnh Bình Dương cấp", "079203001234"),
+        ("gọi 0912345678 Đồng Nai", "0912345678"),
+        ("SĐT 0912345678 đồng nghiệp", "0912345678"),
+        ("STK 0123456789012 Đồng Tháp", "0123456789012"),
+        ("CMND 123456789 Đồng Nai", "123456789"),
+        ("CCCD 079203001234 tỷ lệ", "079203001234"),
+        # Neighbouring digits, dashes and commas.
+        ("gọi 0912345678 0987654321", "0912345678"),
+        ("gọi 0912345678 0987654321", "0987654321"),
+        ("gọi 0912345678-0987654321", "0912345678"),
+        ("gọi 0912345678 1 lần", "0912345678"),
+        ("CMND 123456789 12/05/2010", "123456789"),
+        ("SĐT 0912345678,0987654321", "0912345678"),
+        ("SĐT 0912345678,0987654321", "0987654321"),
+        ("Người liên hệ: A,0912345678", "0912345678"),
+        ("CCCD của A,079203001234", "079203001234"),
+        ("hotline 84 912 345 678", "84 912 345 678"),
+        ("hotline 84-912-345-678", "84-912-345-678"),
+        # A leading zero means an identifier even before "đồng": no amount is written that way.
+        ("Vốn 012345678901 đồng", "012345678901"),
+        ("CMND 123456789 tỷ lệ", "123456789"),
+        ("tổng đài (028) 3822 1234", "3822 1234"),
+        ("gọi 0912–345–678", "345–678"),
     ],
 )
 def test_identifiers_are_removed(raw, secret):
@@ -53,7 +77,14 @@ def test_identifiers_are_removed(raw, secret):
         "Số dư tài khoản 500000000 đồng",
         "Số dư tài khoản 2.500.000 VND",
         "Doanh thu 84912345678 đồng",
-        "Vốn 012345678901 đồng",
+        "Hợp đồng trị giá 1.000.000.000,00 đồng, phạt chuyển vào tài khoản 200.000.000,00 đồng",
+        "Phạt vi phạm chuyển vào TK 200.000.000,00 đồng",
+        "Số dư tài khoản 120.000.000,00 đồng",
+        "Chuyển vào tài khoản 500.000 tr",
+        "Số dư tài khoản 1500000 million",
+        "Số dư tài khoản 2000000 billion",
+        "chứng minh 120.000.000,00 đồng là đủ",
+        "Doanh thu 1.000.000.000.000 tại thị trường",
     ],
 )
 def test_legal_facts_survive(text):
@@ -82,3 +113,29 @@ def test_placeholders_trigger_no_scenario(placeholder):
     from forensics.semantic.schemas import ScenarioType
 
     assert KeywordParser().detect_scenario(f"Nội dung {placeholder} khác") == ScenarioType.UNKNOWN
+
+
+AMOUNT_CORPUS = [
+    "Hợp đồng thương mại trị giá 1.000.000.000,00 đồng, phạt vi phạm hợp đồng chuyển vào tài khoản 200.000.000,00 đồng",
+    "Hợp đồng 2 tỷ 500 triệu, phạt 300 tr, gọi 0912345678, CCCD 079203001234 tỉnh Bình Dương",
+    "STK 0123456789012 Đồng Tháp nhận 50 million, TK 9704-1234-5678 nhận 1,5 tỷ",
+    "Doanh thu 40,000,000 VND, SĐT 0912345678,0987654321, email a@b.vn, CMND 123456789 Đồng Nai",
+    "chứng minh 120.000.000,00 đồng; hotline 84 912 345 678; tổng đài 028 3822 1234; phạt 8%",
+]
+
+
+@pytest.mark.parametrize("text", AMOUNT_CORPUS)
+def test_redaction_never_changes_an_amount_the_rules_read(text):
+    from forensics.semantic.money import find_amounts
+
+    assert [a.vnd for a in find_amounts(redact_pii(text))] == [a.vnd for a in find_amounts(text)]
+
+
+def test_redaction_does_not_flip_the_contract_verdict(tmp_path):
+    from forensics.pipeline import AuditPipeline
+    from tests.conftest import make_settings
+
+    text = AMOUNT_CORPUS[0]
+    pipeline = AuditPipeline(make_settings(tmp_path))
+    assert pipeline.run(redact_pii(text)).is_compliant is False
+    assert pipeline.run(text).is_compliant is False

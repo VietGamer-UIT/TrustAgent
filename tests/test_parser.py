@@ -196,10 +196,26 @@ def test_specific_keywords_beat_contract_wording(text, scenario):
         ("1,234.5 triệu", 1_234_500_000),
         ("0,500 tỷ", 500_000_000),
         ("1234567890123456789012345678901 triệu", 1234567890123456789012345678901 * 10**6),
+        ("84 500 000 000 đồng", 84_500_000_000),
+        ("phạt 1 500 000 đồng", 1_500_000),
     ],
 )
 def test_money_formats(raw, vnd):
     assert [a.vnd for a in find_amounts(raw)] == [vnd]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "gọi 0912345678 đồng nghiệp",
+        "CCCD 079203001234 tỷ lệ",
+        "CMND 123456789 Đồng Nai",
+        "năm 2025 Đồng Tháp",
+        "CMND 123456789 tỷ lệ 5%",
+    ],
+)
+def test_identifiers_and_places_are_not_amounts(raw):
+    assert find_amounts(raw) == []
 
 
 def test_compound_amounts_do_not_merge_across_va():

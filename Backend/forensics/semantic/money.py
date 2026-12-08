@@ -1,8 +1,10 @@
 """Find Vietnamese money amounts in free text and convert them to exact VND integers.
 
-Handles "500 triệu", "1,5 tỷ" (decimal comma), "1.500 tỷ" / "2,000 tỷ" / "40,000,000 VND" (thousands
-separators), "120.000.000,00 đồng" and "1,234.5 triệu" (both separator styles), "500.000.000đ", "30 tr",
-"50 million" and compound forms like "2 tỷ 500 triệu". Arithmetic uses integers, so it is exact at any length.
+Handles "500 triệu", "1,5 tỷ" (decimal comma), "1.500 tỷ" / "2,000 tỷ" / "40,000,000 VND" / "84 500 000 000 đồng"
+(thousands separators), "120.000.000,00 đồng" and "1,234.5 triệu" (both separator styles), "500.000.000đ",
+"30 tr", "50 million" and compound forms like "2 tỷ 500 triệu". Arithmetic uses integers, so it is exact at
+any length. A number with a leading zero ("0912345678 đồng"), place names ("Đồng Nai") and words such as "tỷ lệ"
+are not amounts.
 """
 
 from __future__ import annotations
@@ -27,7 +29,10 @@ _UNITS = {
 }
 _UNIT_ALT = "|".join(sorted(map(re.escape, _UNITS), key=len, reverse=True))
 # The number must start and end at a digit boundary; the unit must not run into a following letter.
-_AMOUNT_RE = re.compile(rf"(?<![\d.,])(\d+(?:[.,]\d+)*)\s*({_UNIT_ALT})(?![a-zà-ỹđ])", re.IGNORECASE)
+# "84 500 000 000 đồng": thousands may also be grouped with single spaces.
+_AMOUNT_RE = re.compile(
+    rf"(?<![\d.,])([1-9]\d{{0,2}}(?: \d{{3}})+|\d+(?:[.,]\d+)*)\s*({_UNIT_ALT})(?![a-zà-ỹđ])", re.IGNORECASE
+)
 # Thousands groups: first group 1-3 digits without a leading zero, then groups of exactly 3,
 # optionally followed by a decimal part written with the other separator.
 _DOT_THOUSANDS = re.compile(r"[1-9]\d{0,2}(?:\.\d{3})+(?:,\d+)?")
@@ -42,8 +47,11 @@ class Amount:
 
 
 def _number(text: str) -> Fraction | None:
-    if text.isdigit():
-        return Fraction(int(text))
+    # A leading zero before another digit marks a phone or ID number, not an amount ("0,5 tỷ" is fine).
+    if len(text) > 1 and text[0] == "0" and text[1].isdigit():
+        return None
+    if text.replace(" ", "").isdigit():
+        return Fraction(int(text.replace(" ", "")))
     if _DOT_THOUSANDS.fullmatch(text):
         text = text.replace(".", "").replace(",", ".")
     elif _COMMA_THOUSANDS.fullmatch(text):
@@ -56,12 +64,25 @@ def _number(text: str) -> Fraction | None:
     return Fraction(int(whole)) + (Fraction(int(frac), 10 ** len(frac)) if frac else 0)
 
 
+# Words whose first syllable is a unit: "123456789 tỷ lệ" is a ratio, "0912345678 đồng nghiệp" a colleague.
+_UNIT_COMPOUND = re.compile(r"\s+(?:lệ|giá|nghiệp|ý|bộ|hồ|chí|phục|hành|sở\s+hữu)(?![a-zà-ỹđ])", re.IGNORECASE)
+
+
+def _not_a_unit(text: str, m: re.Match[str]) -> bool:
+    """'Đồng Nai' and 'tỷ lệ' start with a unit syllable but are not units."""
+    rest = text[m.end() :]
+    if m.group(2).lower() in {"tỷ", "tỉ", "đồng"} and _UNIT_COMPOUND.match(rest):
+        return True
+    # "Đồng Nai", "Đồng Tháp": a capitalised "Đồng" followed by a capitalised word is a place.
+    return m.group(2) == "Đồng" and rest.lstrip()[:1].isupper()
+
+
 def find_amounts(text: str) -> list[Amount]:
     """All money amounts in order. "2 tỷ 500 triệu" becomes one amount."""
     found: list[Amount] = []
     for m in _AMOUNT_RE.finditer(text):
         number = _number(m.group(1))
-        if number is None:
+        if number is None or _not_a_unit(text, m):
             continue
         unit = _UNITS[m.group(2).lower()]
         vnd = int(number * unit)
