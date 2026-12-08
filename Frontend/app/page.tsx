@@ -30,6 +30,10 @@ const EXAMPLES = [
     label: 'Trái phiếu',
     text: 'Phát hành trái phiếu 100 tỷ, chưa kiểm toán BCTC',
   },
+  {
+    label: 'Phạt hợp đồng',
+    text: 'Hợp đồng mua bán trị giá 500 triệu, điều khoản phạt vi phạm 60 triệu',
+  },
 ]
 
 const RULE_LABELS: Record<string, string> = {
@@ -38,6 +42,7 @@ const RULE_LABELS: Record<string, string> = {
   vn_bond_nd200: 'Trái phiếu doanh nghiệp (NĐ 200/2026)',
   vn_tax_mgmt_nd252: 'Quản lý thuế (NĐ 252/2026)',
   vn_tax_register_tt90: 'Đăng ký thuế (TT 90/2026)',
+  vn_contract_penalty_ltm2005: 'Phạt vi phạm hợp đồng (Điều 301 Luật Thương mại 2005)',
 }
 
 const THRESHOLD_LABELS: Record<string, string> = {

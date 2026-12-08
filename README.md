@@ -8,8 +8,8 @@ Author: Đoàn Hoàng Việt
 
 Six rules, each tied to a legal text stored in `Backend/forensics/rag/legal_data/`:
 
-- personal data protection (biometric data, encryption, access control)
-- cross-border data transfer filing deadline
+- personal data protection under Decree 356/2025 (sensitive data, cross-border transfer filing, breach notice)
+- important data handling under Decree 165/2025
 - corporate bond issuance (audited financial statements, disclosure)
 - tax administration (late payment)
 - tax registration deadlines
@@ -46,7 +46,7 @@ docker compose up --build
 python scripts/verify.py
 ```
 
-It runs ruff, pytest, a clean-venv smoke test of the API, `pip check`, a scan of tracked files for secrets and conflict markers, and the frontend build. Steps whose tool is missing are reported as SKIPPED.
+It runs ruff, pytest, the golden-case evaluation, a clean-venv smoke test of the API, `pip check`, a scan of tracked files for secrets and conflict markers, `docker compose build` and the frontend build. Steps whose tool is missing are reported as SKIPPED.
 
 ## Layout
 
