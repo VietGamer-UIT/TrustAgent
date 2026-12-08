@@ -5,7 +5,8 @@ Usage: python scripts/smoke_prod.py [base_url] [--wait SECONDS] [--commit SHA]
   --wait    keep retrying /health this long first (Render free services sleep); default 180
   --commit  also wait until /health reports this commit (first 7 characters), i.e. the new deploy is live
 
-Checks /health is 200 with this app's JSON body, a protected route without a key is 401, /docs is 404. If TRUSTAGENT_PROD_SMOKE_KEY
+Checks /health is 200 with this app's JSON body, a protected route without a key or with a wrong key is
+401, and /docs and /openapi.json are 404. If TRUSTAGENT_PROD_SMOKE_KEY
 is set in the environment, also posts one audit with it; otherwise that check is NOT RUN.
 Exit code 0 only if every check that ran passed.
 """
@@ -37,7 +38,7 @@ def call(method: str, url: str, body: dict | None = None, key: str | None = None
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read()
     except OSError:  # URLError, timeouts, refused connections
-        return 0, b""
+        return 0, b""  # unreachable: the caller reports status 0
 
 
 def as_json(body: bytes) -> dict:
@@ -61,6 +62,8 @@ def main() -> int:
     opts = parser.parse_args()
     base = opts.base_url.rstrip("/")
     wait = opts.wait
+    if opts.commit and len(opts.commit) < 7:
+        parser.error("--commit needs at least 7 characters")
     commit = opts.commit[:7] if opts.commit else None
 
     deadline = time.monotonic() + wait
@@ -82,6 +85,10 @@ def main() -> int:
         results.append(("POST /api/v1/audit without key", "PASS" if no_key == 401 else "FAIL", str(no_key)))
         docs, _ = call("GET", f"{base}/docs")
         results.append(("GET /docs", "PASS" if docs == 404 else "FAIL", str(docs)))
+        schema, _ = call("GET", f"{base}/openapi.json")
+        results.append(("GET /openapi.json", "PASS" if schema == 404 else "FAIL", str(schema)))
+        wrong, _ = call("POST", f"{base}/api/v1/audit", {"description": SAMPLE}, key="wrong-key-for-smoke-test")
+        results.append(("POST /api/v1/audit with a wrong key", "PASS" if wrong == 401 else "FAIL", str(wrong)))
         key = os.environ.get("TRUSTAGENT_PROD_SMOKE_KEY")
         if key:
             status, body = call("POST", f"{base}/api/v1/audit", {"description": SAMPLE}, key=key)
