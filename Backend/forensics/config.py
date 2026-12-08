@@ -22,6 +22,7 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
         populate_by_name=True,
+        env_ignore_empty=True,
     )
 
     app_env: str = "development"
