@@ -25,5 +25,19 @@
       "PowerShell(git filter-repo *)",
       "PowerShell(git filter-branch *)"
     ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/ruff_fix.py\"",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
   }
 }
