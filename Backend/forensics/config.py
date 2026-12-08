@@ -38,6 +38,9 @@ class Settings(BaseSettings):
 
     enable_legacy_document_flow: bool = False
 
+    # Key required on POST /api/v1/audit. Empty = no check (dev only; tightened in the security pass).
+    trustagent_api_key: str = ""
+
     @property
     def llm_enabled(self) -> bool:
         return self.trustagent_llm_extraction and bool(self.gemini_api_key.strip())

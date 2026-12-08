@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import os
+import hmac
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 
 from api.deps import get_pipeline, get_repo, run_and_record
 from api.schemas import AuditRequest, AuditResult, ViolationItem
@@ -15,11 +15,11 @@ from forensics.pipeline import AuditPipeline
 router = APIRouter(prefix="/api/v1", tags=["B2B"])
 
 
-def _verify_api_key(x_api_key: Annotated[str | None, Header()] = None) -> str:
-    expected_key = os.getenv("TRUSTAGENT_API_KEY", "").strip()
+def _verify_api_key(request: Request, x_api_key: Annotated[str | None, Header()] = None) -> str:
+    expected_key = request.app.state.settings.trustagent_api_key.strip()
     if not expected_key:
         return "dev"
-    if not x_api_key or x_api_key.strip() != expected_key:
+    if not x_api_key or not hmac.compare_digest(x_api_key.strip().encode(), expected_key.encode()):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or missing API key.")
     return x_api_key
 

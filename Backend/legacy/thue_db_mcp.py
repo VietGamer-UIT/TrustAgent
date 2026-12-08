@@ -14,7 +14,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -23,9 +22,11 @@ from pydantic import BaseModel, Field, StrictStr, model_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from forensics.config import get_settings
+from forensics.database.session import normalize_db_url
+
 logger = logging.getLogger("trustagent.mcp.thue_db")
 
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+asyncpg://postgres:postgres@localhost:5432/trustagent_db")
 
 # ---------------------------------------------------------------------------
 # Registry
@@ -66,7 +67,7 @@ async def _query_mst_from_db(mst: str) -> dict[str, Any] | None:
     Chỉ sử dụng Dữ liệu thực tế, KHÔNG DÙNG MOCK DATA.
     Trả None nếu không tìm thấy.
     """
-    engine = create_async_engine(DATABASE_URL, echo=False)
+    engine = create_async_engine(normalize_db_url(get_settings().database_url), echo=False)
     try:
         async with engine.connect() as conn:
             stmt = text(

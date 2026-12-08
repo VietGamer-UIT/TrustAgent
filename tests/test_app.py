@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from fastapi.testclient import TestClient
+
 from api.app import create_app
+from forensics.config import Settings
 from tests.conftest import iter_routes, make_settings
 
 
@@ -39,3 +42,16 @@ def test_legacy_routes_mount_with_flag(tmp_path):
     paths = {p for p, _ in iter_routes(app)}
     assert {"/api/v1/kiem-tra/upload", "/api/v1/tra-cuu-luat"} <= paths
     assert "/api/v1/kiem-tra/chung-tu" not in paths
+
+
+def test_audit_key_from_settings_is_enforced(tmp_path, monkeypatch):
+    monkeypatch.delenv("TRUSTAGENT_API_KEY", raising=False)
+    # A key that only lives in .env reaches the app through Settings, never os.environ.
+    env_file = tmp_path / ".env"
+    env_file.write_text("TRUSTAGENT_API_KEY=supersecret-key-123\n", encoding="utf-8")
+    settings = Settings(_env_file=env_file, database_url=f"sqlite+aiosqlite:///{(tmp_path / 'a.db').as_posix()}")
+    body = {"description": "Phát hành trái phiếu 100 tỷ, chưa kiểm toán BCTC"}
+    with TestClient(create_app(settings)) as c:
+        assert c.post("/api/v1/audit", json=body).status_code == 401
+        assert c.post("/api/v1/audit", json=body, headers={"X-API-Key": "wrong"}).status_code == 401
+        assert c.post("/api/v1/audit", json=body, headers={"X-API-Key": "supersecret-key-123"}).status_code == 200

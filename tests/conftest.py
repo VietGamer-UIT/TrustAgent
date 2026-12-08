@@ -19,6 +19,8 @@ def make_settings(tmp_path: Path, **overrides) -> Settings:
         "app_env": "development",
         "database_url": f"sqlite+aiosqlite:///{(tmp_path / 'audit.db').as_posix()}",
         "gemini_api_key": "",
+        "trustagent_api_key": "",
+        "trustagent_llm_extraction": False,
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)
