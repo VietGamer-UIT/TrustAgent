@@ -1,6 +1,6 @@
 # =============================================================================
 # TrustAgent :: Thuế MCP Server — Tra Cứu Mã Số Thuế & Hóa Đơn Điện Tử
-# Bản quyền: TrustAgent bởi Đoàn Hoàng Việt (Việt Gamer)
+# Bản quyền: TrustAgent bởi Đoàn Hoàng Việt
 # =============================================================================
 # Mô phỏng API Tổng cục Thuế (gdt.gov.vn) và hệ thống tra cứu hóa đơn
 # (tracuuhoadon.gdt.gov.vn).
@@ -18,8 +18,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
-from typing import Any, Callable
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
 
 from pydantic import BaseModel, Field, StrictStr, model_validator
 
@@ -33,10 +34,12 @@ THUE_TOOL_REGISTRY: dict[str, Callable] = {}
 
 def mcp_tool(name: str):
     """Decorator đăng ký hàm async vào THUE_TOOL_REGISTRY."""
+
     def decorator(fn: Callable) -> Callable:
         THUE_TOOL_REGISTRY[name] = fn
         logger.debug("Đã đăng ký công cụ Thuế MCP: %s", name)
         return fn
+
     return decorator
 
 
@@ -47,7 +50,7 @@ def _nhat_ky(tool: str, params: dict[str, Any]) -> None:
     """Ghi nhật ký kiểm toán cho mỗi lần gọi công cụ."""
     entry = {
         "su_kien": "goi_cong_cu_mcp",
-        "thoi_gian": datetime.now(tz=timezone.utc).isoformat(),
+        "thoi_gian": datetime.now(tz=UTC).isoformat(),
         "may_chu": "thue_mcp",
         "cong_cu": tool,
         "tham_so": params,
@@ -184,7 +187,6 @@ _CO_SO_DU_LIEU_MST: dict[str, dict[str, Any]] = {
         "loai_hinh": "Công ty cổ phần",
         "canh_bao": None,
     },
-
     # ═══════════════════════════════════════════════════════
     # DANH SÁCH ĐEN — Công ty ma / đã bỏ trốn / ngừng hoạt động
     # ═══════════════════════════════════════════════════════
@@ -198,7 +200,7 @@ _CO_SO_DU_LIEU_MST: dict[str, dict[str, Any]] = {
         "co_quan_thue": "Chi cục Thuế Quận 12",
         "loai_hinh": "Công ty TNHH",
         "canh_bao": "⚠️ CẢNH BÁO: Doanh nghiệp đã bỏ địa chỉ kinh doanh theo QĐ của Chi cục Thuế Quận 12. "
-                    "Ngày thông báo: 2023-08-15. Hóa đơn từ DN này KHÔNG có giá trị pháp lý.",
+        "Ngày thông báo: 2023-08-15. Hóa đơn từ DN này KHÔNG có giá trị pháp lý.",
     },
     "0399999002": {
         "mst": "0399999002",
@@ -210,8 +212,8 @@ _CO_SO_DU_LIEU_MST: dict[str, dict[str, Any]] = {
         "co_quan_thue": "Chi cục Thuế Quận 1",
         "loai_hinh": "Công ty TNHH",
         "canh_bao": "⚠️ CẢNH BÁO: Doanh nghiệp ngừng hoạt động nhưng KHÔNG thông báo cơ quan thuế. "
-                    "Người đại diện đã xuất cảnh. MST bị khóa từ ngày 2023-11-20. "
-                    "Có dấu hiệu sử dụng hóa đơn bất hợp pháp.",
+        "Người đại diện đã xuất cảnh. MST bị khóa từ ngày 2023-11-20. "
+        "Có dấu hiệu sử dụng hóa đơn bất hợp pháp.",
     },
     "0399999003": {
         "mst": "0399999003",
@@ -223,8 +225,8 @@ _CO_SO_DU_LIEU_MST: dict[str, dict[str, Any]] = {
         "co_quan_thue": "Chi cục Thuế Quận Tân Bình",
         "loai_hinh": "Công ty TNHH MTV",
         "canh_bao": "⚠️ CẢNH BÁO: Doanh nghiệp tạm ngừng hoạt động có thời hạn. "
-                    "Thời gian tạm ngừng: từ 2024-01-01 đến 2024-12-31. "
-                    "Hóa đơn trong thời gian này KHÔNG hợp lệ.",
+        "Thời gian tạm ngừng: từ 2024-01-01 đến 2024-12-31. "
+        "Hóa đơn trong thời gian này KHÔNG hợp lệ.",
     },
 }
 
@@ -232,6 +234,7 @@ _CO_SO_DU_LIEU_MST: dict[str, dict[str, Any]] = {
 # ---------------------------------------------------------------------------
 # Mock functions
 # ---------------------------------------------------------------------------
+
 
 async def _mock_tra_cuu_mst(mst: str) -> dict[str, Any]:
     """Mô phỏng tra cứu MST trên hệ thống Tổng cục Thuế."""
@@ -251,7 +254,7 @@ async def _mock_tra_cuu_mst(mst: str) -> dict[str, Any]:
         "co_quan_thue": "Không xác định",
         "loai_hinh": "Không xác định",
         "canh_bao": "⚠️ CẢNH BÁO: Mã số thuế không tồn tại trong cơ sở dữ liệu Tổng cục Thuế. "
-                    "Có thể là MST giả hoặc đã bị xóa.",
+        "Có thể là MST giả hoặc đã bị xóa.",
     }
 
 
@@ -288,28 +291,29 @@ async def _mock_kiem_tra_hoa_don(
 # Pydantic v2 Input Schemas
 # ---------------------------------------------------------------------------
 
+
 class TraCuuMSTInput(BaseModel):
     """Schema đầu vào cho công cụ tra cứu Mã số thuế."""
+
     mst: StrictStr = Field(
         ...,
         description="Mã số thuế cần tra cứu (10 hoặc 13 ký tự số)",
     )
 
     @model_validator(mode="after")
-    def kiem_tra_format_mst(self) -> "TraCuuMSTInput":
+    def kiem_tra_format_mst(self) -> TraCuuMSTInput:
         """Kiểm tra MST đúng format: chỉ chứa số, 10 hoặc 13 ký tự."""
         mst_clean = self.mst.replace("-", "").strip()
         if not mst_clean.isdigit():
             raise ValueError(f"MST '{self.mst}' chứa ký tự không phải số")
         if len(mst_clean) not in (10, 13):
-            raise ValueError(
-                f"MST '{self.mst}' có {len(mst_clean)} ký tự — phải là 10 hoặc 13"
-            )
+            raise ValueError(f"MST '{self.mst}' có {len(mst_clean)} ký tự — phải là 10 hoặc 13")
         return self
 
 
 class KiemTraHoaDonInput(BaseModel):
     """Schema đầu vào cho công cụ xác thực hóa đơn điện tử."""
+
     mst_nguoi_ban: StrictStr = Field(
         ...,
         description="MST người bán trên hóa đơn",
@@ -328,6 +332,7 @@ class KiemTraHoaDonInput(BaseModel):
 # MCP Tool Implementations
 # ---------------------------------------------------------------------------
 
+
 @mcp_tool("tra_cuu_mst")
 async def tra_cuu_mst(params: TraCuuMSTInput) -> dict[str, Any]:
     """
@@ -345,8 +350,10 @@ async def tra_cuu_mst(params: TraCuuMSTInput) -> dict[str, Any]:
     except Exception as exc:
         logger.exception("Lỗi không mong đợi trong %s", tool_name)
         return {
-            "status": "error", "cong_cu": tool_name,
-            "loai_loi": type(exc).__name__, "thong_bao": str(exc),
+            "status": "error",
+            "cong_cu": tool_name,
+            "loai_loi": type(exc).__name__,
+            "thong_bao": str(exc),
         }
 
 
@@ -370,6 +377,8 @@ async def kiem_tra_hoa_don(params: KiemTraHoaDonInput) -> dict[str, Any]:
     except Exception as exc:
         logger.exception("Lỗi không mong đợi trong %s", tool_name)
         return {
-            "status": "error", "cong_cu": tool_name,
-            "loai_loi": type(exc).__name__, "thong_bao": str(exc),
+            "status": "error",
+            "cong_cu": tool_name,
+            "loai_loi": type(exc).__name__,
+            "thong_bao": str(exc),
         }
