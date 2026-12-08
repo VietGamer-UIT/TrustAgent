@@ -1,3 +1,3 @@
-Bản rút gọn cho TrustAgent: chỉ giữ tài liệu tham chiếu cho FastAPI (backend), Next.js và React (frontend).
-Các file cho Go, Django, Flask, Express, Vue, jQuery và các file "general" đã bỏ vì repo không dùng.
-Nguồn: bản sao trong E:\industrial-vision-research\.agents\skills\security-best-practices. Giấy phép Apache-2.0 (LICENSE.txt).
+Trimmed copy for TrustAgent. Upstream: github.com/openai/skills, path skills/.curated/security-best-practices, commit 5c8f1e26803bcfaffeceef1e7accbcf7e388417a (Apache-2.0, see LICENSE.txt). SKILL.md and the three kept references are byte-identical to upstream (LF-normalised).
+
+Kept references: python-fastapi, javascript-typescript-nextjs, javascript-typescript-react. Removed because this repo does not use them: Go, Django, Flask, Express, Vue, jQuery and javascript-general-web-frontend-security.md (SKILL.md still mentions the last one; it is intentionally absent).

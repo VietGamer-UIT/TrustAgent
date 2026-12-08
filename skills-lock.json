@@ -17,14 +17,6 @@
       "file": ".claude/skills/no-prose/SKILL.md",
       "sha256": "95434ab1187858c5f8025a2186d8dbef1b0791d3ea184e246fc1e6b8bbb8d070"
     },
-    "poteto-mode": {
-      "source": "github.com/cursor/plugins (pstack)",
-      "commit": "ecaecf2a4bcdf75d2e0ebfcd3a20dcdbcb2320a8",
-      "author": "Lauren Tan (poteto)",
-      "license": "MIT",
-      "file": ".claude/skills/poteto-mode/playbooks/eval.md",
-      "sha256": "196940939bf05151705705e333ef73e12beabe8c362f4a4593aa69fe6705cb9f"
-    },
     "principle-attack-the-premise": {
       "source": "github.com/cursor/plugins (pstack)",
       "commit": "ecaecf2a4bcdf75d2e0ebfcd3a20dcdbcb2320a8",
@@ -218,7 +210,8 @@
       "sha256": "9cd1ce345bc9d666c73c64c89c89164217b659aa4c4dde5600cbbe6f6e775461"
     },
     "security-best-practices": {
-      "source": "copied from the author's industrial-vision-research repo (.agents/skills), trimmed: see TRIMMED.md",
+      "source": "github.com/openai/skills (skills/.curated/security-best-practices), trimmed: see TRIMMED.md",
+      "commit": "5c8f1e26803bcfaffeceef1e7accbcf7e388417a",
       "license": "Apache-2.0",
       "file": ".claude/skills/security-best-practices/SKILL.md",
       "sha256": "7b3dae1ffc5434d890f3c65c8f552af52d0307fab3b35dec13013c9ca3844c4f"
