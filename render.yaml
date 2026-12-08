@@ -1,3 +1,5 @@
+# Render Blueprint for the pilot: API plus web UI, both on the free plan.
+# Values marked sync: false are secrets; set them in the Render dashboard, never in this file.
 services:
   - type: web
     name: trustagent-api
@@ -12,12 +14,36 @@ services:
         value: 3.11.9
       - key: APP_ENV
         value: production
-      - key: TRUSTAGENT_API_KEY
+      # tenant:key pairs, comma separated; include the key the web UI uses.
+      - key: TRUSTAGENT_API_KEYS
         sync: false
       - key: GEMINI_API_KEY
         sync: false
       - key: TRUSTAGENT_LLM_EXTRACTION
         value: "false"
-      # SQLite on the free plan is wiped on every redeploy.
+      # SQLite on the free plan is wiped on every redeploy and restart.
       - key: DATABASE_URL
         value: sqlite+aiosqlite:///./trustagent_forensics.db
+
+  - type: web
+    name: trustagent-web
+    runtime: node
+    region: singapore
+    plan: free
+    rootDir: Frontend
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: 22.12.0
+      - key: NEXT_TELEMETRY_DISABLED
+        value: "1"
+      - key: BACKEND_URL
+        value: https://trustagent-api.onrender.com
+      - key: BACKEND_API_KEY
+        sync: false
+      - key: BASIC_AUTH_USER
+        sync: false
+      - key: BASIC_AUTH_PASSWORD
+        sync: false

@@ -129,3 +129,27 @@ def test_commits_carry_no_tool_attribution():
     bad = re.compile(r"co-authored-by:|generated with|\bclaude\b", re.IGNORECASE)
     offenders = [block.split("\n", 1)[0] for block in log.split("--end--") if bad.search(block)]
     assert offenders == []
+
+
+def _example_vars(path: Path) -> set[str]:
+    return set(re.findall(r"^([A-Z][A-Z0-9_]*)=", path.read_text(encoding="utf-8"), re.M))
+
+
+def test_env_example_lists_every_backend_setting():
+    from forensics.config import Settings
+
+    names: set[str] = set()
+    for name, field in Settings.model_fields.items():
+        choices = getattr(field.validation_alias, "choices", None)
+        names.update(str(c).upper() for c in choices) if choices else names.add(name.upper())
+    assert names - _example_vars(ROOT / ".env.example") == set()
+
+
+def test_frontend_env_example_lists_every_server_variable():
+    used: set[str] = set()
+    for p in tracked_files():
+        if p.startswith("Frontend/") and p.endswith((".ts", ".tsx", ".js")):
+            used.update(re.findall(r"process\.env\.([A-Z][A-Z0-9_]*)", (ROOT / p).read_text(encoding="utf-8")))
+    used -= {"NODE_ENV"}
+    assert not {v for v in used if v.startswith("NEXT_PUBLIC_")}, "the browser bundle must not read env vars"
+    assert used - _example_vars(ROOT / "Frontend" / ".env.local.example") == set()

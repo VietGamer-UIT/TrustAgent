@@ -1,5 +1,5 @@
 # Local stack: Postgres, API and web UI. Ports bind to 127.0.0.1 only.
-# Needs POSTGRES_PASSWORD in .env (see .env.example).
+# Needs POSTGRES_PASSWORD, TRUSTAGENT_API_KEYS, FRONTEND_API_KEY and BASIC_AUTH_* in .env (see .env.example).
 services:
   db:
     image: postgres:15-alpine
@@ -29,12 +29,12 @@ services:
     restart: unless-stopped
 
   frontend:
-    build:
-      context: ./Frontend
-      args:
-        BACKEND_URL: http://backend:8000
+    build: ./Frontend
     environment:
       BACKEND_URL: http://backend:8000
+      BACKEND_API_KEY: ${FRONTEND_API_KEY:?set FRONTEND_API_KEY in .env (one of the TRUSTAGENT_API_KEYS keys)}
+      BASIC_AUTH_USER: ${BASIC_AUTH_USER:?set BASIC_AUTH_USER in .env}
+      BASIC_AUTH_PASSWORD: ${BASIC_AUTH_PASSWORD:?set BASIC_AUTH_PASSWORD in .env}
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:
