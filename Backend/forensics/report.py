@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
 from forensics.facts import ScenarioType, fact_question
 from forensics.rules.engine import Evaluation, Outcome, Status
 
@@ -27,9 +29,19 @@ STATUS_LABELS: dict[Status, str] = {
 }
 
 
-def explain(evaluation: Evaluation, facts: dict | None = None) -> str:
-    facts = facts or {}
-    if evaluation.status == Status.OUT_OF_SCOPE:
+@dataclass(frozen=True)
+class Section:
+    """One scenario's result as the explanation shows it."""
+
+    evaluation: Evaluation
+    facts: dict = field(default_factory=dict)
+    # An LLM-proposed fact would have made this compliant, but the text alone does not say so.
+    unconfirmed: bool = False
+
+
+def explain(sections: list[Section], status: Status) -> str:
+    """The whole explanation: one block per scenario, the overall verdict first, the disclaimer last."""
+    if status == Status.OUT_OF_SCOPE:
         areas = "; ".join(SCENARIO_LABELS.values())
         return "\n".join(
             [
@@ -39,13 +51,33 @@ def explain(evaluation: Evaluation, facts: dict | None = None) -> str:
                 DISCLAIMER,
             ]
         )
+    if len(sections) == 1:
+        lines = _section(sections[0])
+    else:
+        lines = [
+            f"Kết luận chung: {STATUS_LABELS[status]}.",
+            f"Mô tả liên quan đến {len(sections)} lĩnh vực; kết luận chung lấy kết quả nặng nhất.",
+        ]
+        for section in sections:
+            lines += ["", *_section(section)]
+    return "\n".join([*lines, "", DISCLAIMER])
 
+
+def _section(section: Section) -> list[str]:
+    evaluation, facts = section.evaluation, section.facts
     lines = [
         f"Lĩnh vực: {SCENARIO_LABELS[evaluation.scenario]}",
         f"Kết luận: {STATUS_LABELS[evaluation.status]}.",
     ]
-    if evaluation.contradictory:
+    if evaluation.timed_out:
+        lines += ["", "Bộ giải logic hết thời gian trước khi kết luận được. Hãy rút gọn mô tả và thử lại."]
+    elif evaluation.contradictory:
         lines += ["", "Các dữ kiện trích được từ mô tả mâu thuẫn nhau, nên không thể kết luận. Hãy viết lại rõ hơn."]
+    if section.unconfirmed:
+        lines += [
+            "",
+            "Một số dữ kiện chỉ do mô hình ngôn ngữ đề xuất, mô tả không nói rõ, nên chưa thể kết luận tuân thủ.",
+        ]
 
     violated = evaluation.violations
     if violated:
@@ -64,6 +96,4 @@ def explain(evaluation: Evaluation, facts: dict | None = None) -> str:
 
     if not evaluation.contradictory and not violated and not applied and not evaluation.missing_facts:
         lines += ["", "Mô tả không nêu hoạt động nào mà các quy tắc của lĩnh vực này áp dụng."]
-
-    lines += ["", DISCLAIMER]
-    return "\n".join(lines)
+    return lines

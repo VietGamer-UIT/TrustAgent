@@ -25,7 +25,8 @@ class ScenarioType(StrEnum):
 
 
 class _Facts(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # inf would reach Z3 as a literal it cannot parse; NaN is already refused by ge=0.
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
 class DataProtectionFacts(_Facts):
@@ -69,6 +70,9 @@ class BondFacts(_Facts):
     professional_investors_only: bool | None = Field(
         None, description="Chỉ bán cho nhà đầu tư chứng khoán chuyên nghiệp không"
     )
+    professional_or_strategic_only: bool | None = Field(
+        None, description="Chỉ bán cho nhà đầu tư chứng khoán chuyên nghiệp hoặc nhà đầu tư chiến lược không"
+    )
     disclosure_days: int | None = Field(
         None, ge=0, description="Số ngày từ khi kết thúc đợt chào bán đến khi công bố kết quả"
     )
@@ -88,7 +92,13 @@ class TaxRegisterFacts(_Facts):
         None, description="Toàn bộ doanh thu tại Việt Nam đã được khấu trừ, nộp thay thuế chưa"
     )
     has_registered: bool | None = Field(None, description="Đã đăng ký thuế chưa")
-    is_first_registration: bool | None = Field(None, description="Có phải đăng ký thuế lần đầu không")
+    is_first_registration: bool | None = Field(
+        None,
+        description=(
+            "Có phải đăng ký thuế lần đầu trực tiếp với cơ quan thuế không (không qua đăng ký doanh nghiệp "
+            "theo cơ chế một cửa liên thông)"
+        ),
+    )
     registration_working_days: int | None = Field(
         None, ge=0, description="Số ngày làm việc từ ngày được cấp giấy phép đến khi đăng ký thuế"
     )

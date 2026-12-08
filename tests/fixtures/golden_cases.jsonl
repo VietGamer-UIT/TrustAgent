@@ -32,7 +32,7 @@
 {"id": "tr-04", "text": "Tổ chức đăng ký thuế lần đầu sau 15 ngày làm việc kể từ ngày được cấp giấy phép thành lập và hoạt động.", "expected_scenario": "vn_tax_register", "expected_status": "violation", "expected_rules": ["TAXREG-FIRST-DEADLINE"]}
 {"id": "tr-05", "text": "Tổ chức được cấp giấy phép hoạt động và đăng ký thuế lần đầu sau 7 ngày.", "expected_scenario": "vn_tax_register", "expected_status": "compliant", "expected_rules": []}
 {"id": "tr-06", "text": "Tổ chức đăng ký thuế lần đầu sau 20 ngày kể từ ngày được cấp giấy phép.", "expected_scenario": "vn_tax_register", "expected_status": "needs_review", "expected_rules": [], "note": "20 calendar days may or may not exceed 10 working days"}
-{"id": "tr-07", "text": "Tổ chức đăng ký thuế lần đầu bị trễ hạn.", "expected_scenario": "vn_tax_register", "expected_status": "violation", "expected_rules": ["TAXREG-FIRST-DEADLINE"]}
+{"id": "tr-07", "text": "Tổ chức đăng ký thuế lần đầu bị trễ hạn.", "expected_scenario": "vn_tax_register", "expected_status": "needs_review", "expected_rules": []}
 {"id": "cp-01", "text": "Hợp đồng cung cấp dịch vụ phần mềm trị giá 500 triệu VNĐ. Điều khoản phạt vi phạm được ghi là 60 triệu VNĐ.", "expected_scenario": "vn_contract_penalty", "expected_status": "violation", "expected_rules": ["CONTRACT-PENALTY-CAP"]}
 {"id": "cp-02", "text": "Hợp đồng mua bán trị giá 1 tỷ, phạt 5% giá trị phần nghĩa vụ bị vi phạm.", "expected_scenario": "vn_contract_penalty", "expected_status": "compliant", "expected_rules": []}
 {"id": "cp-03", "text": "Hợp đồng trị giá 2 tỷ, mức phạt 12% giá trị hợp đồng.", "expected_scenario": "vn_contract_penalty", "expected_status": "violation", "expected_rules": ["CONTRACT-PENALTY-CAP"]}

@@ -9,12 +9,13 @@ For a check `trigger -> requirement`, with known facts and axioms as premises:
 
 Overall status: any violation -> violation; else any undetermined check, contradictory facts, a solver
 timeout or no check that actually applied -> needs_review; else compliant. A missing fact never makes
-a text compliant.
+a text compliant. `timeout_ms` is the budget for the whole evaluation, not for each solver call.
 """
 
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -60,16 +61,24 @@ class Evaluation:
     results: list[CheckResult] = field(default_factory=list)
     missing_facts: list[str] = field(default_factory=list)
     contradictory: bool = False
+    timed_out: bool = False
 
     @property
     def violations(self) -> list[CheckResult]:
         return [r for r in self.results if r.outcome == Outcome.VIOLATED]
 
     def coverage(self, known: set[str]) -> float:
-        """Share of the facts the applicable checks read that the text states (1.0 = nothing missing)."""
+        """Share of the facts the applicable checks read that are settled (1.0 = nothing missing).
+
+        A decided check (violated or satisfied) had what it needed, so its facts count as settled even when
+        the text gives them only through others ("8% giá trị phần bị vi phạm" fixes no amount, yet decides).
+        """
         applicable = [r for r in self.results if r.outcome != Outcome.NOT_APPLICABLE] or self.results
         relevant = {name for r in applicable for name in r.depends_on}
-        return round(len(relevant & known) / len(relevant), 2) if relevant else 1.0
+        decided = {
+            name for r in applicable if r.outcome in (Outcome.VIOLATED, Outcome.SATISFIED) for name in r.depends_on
+        }
+        return round(len(relevant & (known | decided)) / len(relevant), 2) if relevant else 1.0
 
 
 class _Recorder(dict):
@@ -108,20 +117,28 @@ def _bindings(variables: dict[str, Any], facts: dict[str, Any]) -> list[BoolRef]
 class _Prover:
     def __init__(self, premises: list[BoolRef], timeout_ms: int) -> None:
         self._premises = premises
-        self._timeout_ms = timeout_ms
+        self._deadline = time.monotonic() + timeout_ms / 1000
         self.timed_out = False
 
-    def consistent(self) -> bool:
-        return self._check(BoolVal(True)) == sat
+    def check(self) -> Any:
+        return self._check(BoolVal(True))
 
     def entails(self, formula: BoolRef) -> bool:
         return self._check(Not(formula)) == unsat
 
-    def _check(self, extra: BoolRef):
+    def _solver(self, extra: BoolRef) -> Solver | None:
+        left_ms = int((self._deadline - time.monotonic()) * 1000)
+        if left_ms <= 0:
+            self.timed_out = True
+            return None
         solver = Solver()
-        solver.set("timeout", self._timeout_ms)
+        solver.set("timeout", left_ms)
         solver.add(*self._premises, extra)
-        result = solver.check()
+        return solver
+
+    def _check(self, extra: BoolRef) -> Any:
+        solver = self._solver(extra)
+        result = solver.check() if solver is not None else None
         if result not in (sat, unsat):
             self.timed_out = True
         return result
@@ -142,8 +159,14 @@ def _evaluate(scenario: ScenarioType, facts: BaseModel, timeout_ms: int) -> Eval
     axioms = rules.axioms(_Recorder(variables))
     prover = _Prover(_bindings(variables, known) + axioms, timeout_ms)
 
-    if not prover.consistent():
-        return Evaluation(scenario=scenario, status=Status.NEEDS_REVIEW, contradictory=True)
+    consistent = prover.check()
+    if consistent != sat:
+        return Evaluation(
+            scenario=scenario,
+            status=Status.NEEDS_REVIEW,
+            contradictory=consistent == unsat,
+            timed_out=consistent != unsat,
+        )
 
     results = [_decide(check, variables, known, prover) for check in rules.checks]
     missing = list(dict.fromkeys(m for r in results for m in r.missing))
@@ -154,7 +177,13 @@ def _evaluate(scenario: ScenarioType, facts: BaseModel, timeout_ms: int) -> Eval
         status = Status.NEEDS_REVIEW
     else:
         status = Status.COMPLIANT
-    return Evaluation(scenario=scenario, status=status, results=results, missing_facts=missing)
+    return Evaluation(
+        scenario=scenario,
+        status=status,
+        results=results,
+        missing_facts=missing,
+        timed_out=prover.timed_out,
+    )
 
 
 def _decide(check: Check, variables: dict[str, Any], known: dict[str, Any], prover: _Prover) -> CheckResult:

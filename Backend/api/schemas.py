@@ -80,7 +80,7 @@ class AuditResult(BaseModel):
                 "missing_facts": [],
                 "explanation": "Lĩnh vực: Phạt vi phạm hợp đồng (Điều 301 Luật Thương mại 2005)\nKết luận: VI PHẠM. ...",
                 "extraction_mode": "keyword",
-                "confidence": 0.5,
+                "confidence": 1.0,
                 "duration_ms": 12.5,
             }
         }

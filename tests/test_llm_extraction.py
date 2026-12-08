@@ -68,9 +68,62 @@ def test_invalid_llm_output_falls_back_to_keywords(monkeypatch, llm_pipeline, ba
     assert out.status == "violation"
 
 
-def test_llm_cannot_declare_compliance_without_facts(monkeypatch, llm_pipeline):
+def test_an_empty_llm_answer_leaves_the_keyword_facts(monkeypatch, llm_pipeline):
     answer(monkeypatch, {"scenario_type": "vn_contract_penalty", "facts": {}, "confidence": 1.0})
     out = llm_pipeline.run(CONTRACT)
     assert out.extraction_mode == "llm"
+    assert out.status == "violation"
+
+
+LATE = "Công ty chậm nộp thuế 10 ngày."
+
+
+@pytest.mark.parametrize(
+    "proposal",
+    [
+        {
+            "scenario_type": "vn_tax_mgmt",
+            "facts": {"is_tax_payment": True, "days_late": 0, "paid_late": False},
+            "confidence": 1.0,
+        },
+        {"scenario_type": "vn_tax_mgmt", "facts": {"is_tax_payment": False}, "confidence": 1.0},
+        {"scenario_type": "unknown", "facts": {}, "confidence": 1.0},
+        {"scenario_type": "vn_bond", "facts": {}, "confidence": 1.0},
+    ],
+)
+def test_the_llm_cannot_clear_a_late_payment(monkeypatch, llm_pipeline, proposal):
+    answer(monkeypatch, proposal)
+    out = llm_pipeline.run(LATE)
+    assert out.status in ("violation", "needs_review")
+
+
+def test_llm_only_facts_cannot_make_a_text_compliant(monkeypatch, llm_pipeline):
+    answer(
+        monkeypatch,
+        {
+            "scenario_type": "vn_data_protection",
+            "facts": {"is_sensitive_data": True, "has_access_control": True, "has_security_measures": True},
+            "confidence": 1.0,
+        },
+    )
+    out = llm_pipeline.run("Ứng dụng xử lý vân tay khách hàng.")
     assert out.status == "needs_review"
-    assert out.confidence == 0.0
+    assert "mô hình ngôn ngữ" in out.explanation
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        RecursionError("deeply nested reply"),
+        {
+            "scenario_type": "vn_contract_penalty",
+            "facts": {"penalty_percent_of_breached": float("inf")},
+            "confidence": 1,
+        },
+    ],
+)
+def test_odd_llm_failures_fall_back_too(monkeypatch, llm_pipeline, bad):
+    answer(monkeypatch, bad)
+    out = llm_pipeline.run(CONTRACT)
+    assert out.extraction_mode == "keyword"
+    assert out.status == "violation"

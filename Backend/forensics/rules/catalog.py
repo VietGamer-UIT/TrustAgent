@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from z3 import And, BoolRef, BoolVal, Not, Or
+from z3 import And, BoolRef, BoolVal, Implies, Not, Or
 
 from forensics.facts import ScenarioType
 
@@ -205,10 +205,12 @@ _DATA_LAW = ScenarioRules(
 )
 
 _BD = ScenarioType.VN_BOND
-# TODO(legal-review): offerings by public companies (Điều 16) and the strategic-investor case for
-# convertible bonds (điểm b khoản 1 Điều 9) are not modelled; those offerings get no verdict from these checks.
+# TODO(legal-review): offerings by public companies (Điều 16) are not modelled; the audited-accounts and
+# disclosure checks give them no verdict. Who counts as a strategic investor (điểm e khoản 1 Điều 9) is
+# taken from the text as stated, not checked.
 _BOND_TRIGGER = lambda v: And(v["is_private_offering"], Not(v["is_public_company"]))  # noqa: E731
 _BOND = ScenarioRules(
+    axioms=lambda v: [Implies(v["professional_investors_only"], v["professional_or_strategic_only"])],
     checks=(
         Check(
             id="BOND-AUDITED-FS",
@@ -240,6 +242,24 @@ _BOND = ScenarioRules(
             ),
             violation=lambda f: (
                 "Trái phiếu riêng lẻ không chuyển đổi được bán cho người không phải nhà đầu tư chứng khoán chuyên nghiệp."
+            ),
+        ),
+        Check(
+            id="BOND-CONVERTIBLE-INVESTORS",
+            scenario=_BD,
+            title="Trái phiếu chuyển đổi, kèm chứng quyền riêng lẻ chỉ bán cho nhà đầu tư chuyên nghiệp, chiến lược",
+            trigger=lambda v: And(v["is_private_offering"], v["is_convertible_or_warrant"]),
+            requirement=lambda v: v["professional_or_strategic_only"],
+            legal_file=BOND,
+            citation="Điểm b khoản 1 Điều 9 Nghị định 200/2026/NĐ-CP",
+            quote=(
+                "Đối với trái phiếu chuyển đổi riêng lẻ, trái phiếu kèm chứng quyền riêng lẻ: đối tượng tham gia "
+                "mua, giao dịch, chuyển nhượng trái phiếu là nhà đầu tư chứng khoán chuyên nghiệp, nhà đầu tư "
+                "chiến lược"
+            ),
+            violation=lambda f: (
+                "Trái phiếu chuyển đổi hoặc kèm chứng quyền riêng lẻ được bán cho người không phải nhà đầu tư "
+                "chứng khoán chuyên nghiệp hay nhà đầu tư chiến lược."
             ),
         ),
         Check(
@@ -308,8 +328,9 @@ _TAX_REGISTER = ScenarioRules(
                 "khấu trừ, nộp thay toàn bộ."
             ),
         ),
-        # TODO(legal-review): taxpayers under the one-stop mechanism (khoản 2 Điều 6) follow the business
-        # registration deadline instead; the extractor cannot tell the two apart.
+        # Only taxpayers registering directly with the tax office (khoản 3 Điều 6). One-stop registrants
+        # (khoản 2) follow the business-registration deadline, which is not in legal_data; the parser leaves
+        # the trigger empty, and the engine asks, when the text does not say which mechanism applies.
         Check(
             id="TAXREG-FIRST-DEADLINE",
             scenario=_TR,
