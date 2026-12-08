@@ -8,7 +8,7 @@ Author: Đoàn Hoàng Việt. Tiếng Việt: [README.vi.md](README.vi.md).
 
 | Area | Legal text in the repo | Rules |
 | --- | --- | --- |
-| Personal data protection | Decree 356/2025/NĐ-CP | access control and security measures for sensitive data, 60-day filing after a cross-border transfer, national-security assessment above the Form 09 thresholds, 72-hour breach notice, 5-year breach records |
+| Personal data protection | Decree 356/2025/NĐ-CP | access control and security measures for sensitive data, 60-day filing after a cross-border transfer, national-security assessment above the Form 09 thresholds, 72-hour notice to data subjects and 5-year records when location or biometric data leaks |
 | Important and core data | Decree 165/2025/NĐ-CP | impact assessment before a cross-border transfer, approval before core data leaves the country |
 | Private corporate bonds | Decree 200/2026/NĐ-CP | audited prior-year statements, eligible investors for plain and for convertible bonds, results disclosed within 10 days |
 | Tax administration | Decree 252/2026/NĐ-CP | late payment interest starts the day after the deadline |
@@ -35,7 +35,7 @@ The parser finds every area the text mentions and pulls out amounts, day counts 
 
 ## Run it
 
-You need Python 3.11. The web UI needs Node 20 or later (CI and Render use 22).
+You need Python 3.11. The web UI needs Node 20.9 or later (CI and Render use 22).
 
 Locally, with a development key setup:
 
@@ -82,7 +82,7 @@ cd Frontend && npm ci
 BACKEND_URL=http://127.0.0.1:8000 BACKEND_API_KEY=<your key> npm run dev    # http://localhost:3000
 ```
 
-The browser never sees the key: the Next.js server adds it when it forwards `/api/v1/*` to the backend.
+The browser never sees the key: the Next.js server adds it when it forwards the three routes the UI uses (check, audit log list, one audit record) to the backend.
 
 With Docker, fill `POSTGRES_PASSWORD`, `TRUSTAGENT_API_KEYS`, `FRONTEND_API_KEY` (one of those keys) and `BASIC_AUTH_USER` / `BASIC_AUTH_PASSWORD` in `.env`, then run `docker compose up --build`. The UI is on port 3000 behind basic auth.
 
@@ -117,6 +117,6 @@ The three misses are informal paraphrases that the keyword parser does not recog
 python scripts/verify.py
 ```
 
-This runs ruff, pytest, the golden evaluation, a smoke test of the API in a clean virtualenv, `pip check`, a scan of tracked files for secrets, the Docker build, the frontend build and an end-to-end test of the UI proxy. A step whose tool is missing is reported as SKIPPED with the reason. On every push and pull request, GitHub Actions runs ruff, pytest, the golden evaluation and the scan, builds the frontend, and runs gitleaks; `pip-audit` and `npm audit` report without failing the build.
+This runs ruff, pytest, the golden evaluation, a smoke test of the API in a clean virtualenv, `pip check`, a scan of tracked files for secrets, the Docker build, the frontend build and an end-to-end test of the UI proxy. A step whose tool is missing is reported as SKIPPED with the reason. On pushes to main and on every pull request, GitHub Actions runs ruff, pytest, the golden evaluation and the scan, builds the frontend, and runs gitleaks; `pip-audit` and `npm audit` report without failing the build.
 
 Security notes are in [SECURITY.md](SECURITY.md).

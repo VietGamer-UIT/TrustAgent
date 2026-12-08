@@ -10,7 +10,7 @@ TrustAgent có 16 quy tắc thuộc sáu lĩnh vực:
 
 | Lĩnh vực | Văn bản | Nội dung kiểm tra |
 | --- | --- | --- |
-| Bảo vệ dữ liệu cá nhân | Nghị định 356/2025/NĐ-CP | phân quyền và biện pháp bảo mật khi xử lý dữ liệu nhạy cảm; nộp hồ sơ trong 60 ngày sau khi chuyển dữ liệu ra nước ngoài; đánh giá an ninh quốc gia khi vượt ngưỡng của Mẫu số 09; báo sự cố trong 72 giờ; lưu hồ sơ sự cố 5 năm |
+| Bảo vệ dữ liệu cá nhân | Nghị định 356/2025/NĐ-CP | phân quyền và biện pháp bảo mật khi xử lý dữ liệu nhạy cảm; nộp hồ sơ trong 60 ngày sau khi chuyển dữ liệu ra nước ngoài; đánh giá an ninh quốc gia khi vượt ngưỡng của Mẫu số 09; báo chủ thể dữ liệu trong 72 giờ và lưu hồ sơ 5 năm khi lộ dữ liệu vị trí hoặc sinh trắc học |
 | Dữ liệu quan trọng, dữ liệu cốt lõi | Nghị định 165/2025/NĐ-CP | đánh giá tác động trước khi chuyển ra nước ngoài; có kết quả đánh giá đạt trước khi chuyển dữ liệu cốt lõi |
 | Trái phiếu doanh nghiệp riêng lẻ | Nghị định 200/2026/NĐ-CP | báo cáo tài chính năm trước đã kiểm toán; đúng đối tượng nhà đầu tư với trái phiếu thường và trái phiếu chuyển đổi; công bố kết quả chào bán trong 10 ngày |
 | Quản lý thuế | Nghị định 252/2026/NĐ-CP | nộp thuế sau hạn thì phát sinh tiền chậm nộp |
@@ -27,7 +27,7 @@ Có thể bật Gemini để đọc những câu viết lạ. Gemini chỉ đư�
 
 ## Dùng thử
 
-Cần Python 3.11; giao diện web cần Node 20 trở lên.
+Cần Python 3.11; giao diện web cần Node 20.9 trở lên.
 
 ```powershell
 python -m venv .venv

@@ -71,7 +71,7 @@ Mô hình này chưa chặn được, và người dùng pilot cần biết trư
 - **Không mã hóa dữ liệu lưu trữ.** SQLite hoặc Postgres lưu văn bản đã ẩn thông tin định danh, nhưng không mã hóa. Ai đọc được file cơ sở dữ liệu thì đọc được nội dung.
 - **Ẩn thông tin chỉ dựa vào mẫu regex.** Tên người, địa chỉ, tên công ty và số định danh viết theo kiểu lạ vẫn có thể lọt qua.
 - **Gemini là bên thứ ba.** Khi đặt `GEMINI_API_KEY` và bật `TRUSTAGENT_LLM_EXTRACTION=true`, văn bản đã ẩn thông tin được gửi tới Google. Mặc định cờ này tắt.
-- **Gemini chỉ đề xuất dữ kiện.** Dữ kiện Gemini trả về chỉ điền vào chỗ bộ trích từ khóa để trống. Hai bên nói khác nhau thì dữ kiện đó bị bỏ và hệ thống hỏi lại người dùng. Một văn bản chỉ được kết luận tuân thủ khi riêng dữ kiện từ khóa cũng dẫn tới kết luận đó, nên câu lệnh chèn vào mô tả không thể biến vi phạm thành tuân thủ. Nó vẫn có thể khiến kết quả thành cần xem xét hoặc nêu một vi phạm, và chi tiết vi phạm luôn hiện ra để người dùng kiểm tra.
+- **Gemini chỉ đề xuất dữ kiện.** Dữ kiện Gemini trả về chỉ điền vào chỗ bộ trích từ khóa để trống. Hai bên nói khác nhau thì dữ kiện đó bị bỏ và hệ thống hỏi lại người dùng. Một vi phạm mà riêng dữ kiện từ khóa đã chứng minh thì luôn được giữ, và một văn bản chỉ được kết luận tuân thủ khi riêng dữ kiện từ khóa cũng dẫn tới kết luận đó, nên câu lệnh chèn vào mô tả không thể biến vi phạm thành tuân thủ hay cần xem xét. Nó vẫn có thể khiến kết quả thành cần xem xét hoặc nêu một vi phạm, và chi tiết vi phạm luôn hiện ra để người dùng kiểm tra.
 - **Rate limit nằm trong bộ nhớ của từng tiến trình.** Chạy N worker thì giới hạn thực tế là N lần con số cấu hình, và bộ đếm về 0 khi khởi động lại.
 - **Hết thời gian không dừng hẳn công việc.** Khi một lần kiểm tra quá 30 giây, người dùng nhận 504 ngay và không có bản ghi audit, nhưng luồng gọi Gemini hoặc Z3 vẫn chạy nốt cho tới khi xong hoặc chạm giới hạn riêng của nó. Các lần giải Z3 xếp hàng chờ nhau trong một tiến trình.
 - **SQLite trên gói free của Render mất dữ liệu** mỗi lần deploy lại hoặc khởi động lại. Audit trên bản demo không phải nơi lưu trữ lâu dài.
@@ -86,4 +86,4 @@ Kết quả của TrustAgent là thông tin hỗ trợ quyết định cho kế 
 - Tạo key hoặc mật khẩu bằng `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 - Trên Render, đặt các biến bí mật trong dashboard. `render.yaml` chỉ khai tên của chúng.
 - Không commit file cơ sở dữ liệu, thư mục `chroma_db/` hay dữ liệu thật của khách hàng. `scripts/verify.py` quét các file được theo dõi để tìm key, khóa riêng và dấu xung đột merge.
-- GitHub Actions chạy cùng bước quét đó và gitleaks (quét các commit của mỗi push và pull request); một trong hai thấy secret là CI đỏ. `pip-audit` và `npm audit` chỉ báo, không chặn merge.
+- GitHub Actions chạy cùng bước quét đó và gitleaks (quét các commit của mỗi pull request và mỗi lần push lên main); một trong hai thấy secret là CI đỏ. `pip-audit` và `npm audit` chỉ báo, không chặn merge.

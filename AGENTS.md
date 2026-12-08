@@ -27,7 +27,7 @@ Chạy backend (dev, không cần key):
 ```powershell
 cd Backend; $env:ALLOW_INSECURE_DEV="true"; ..\.venv\Scripts\python -m uvicorn main:app --reload --port 8000
 ```
-Chạy giao diện (cần backend; key là một key trong `TRUSTAGENT_API_KEYS`, hoặc bất kỳ khi backend chạy `ALLOW_INSECURE_DEV`):
+Chạy giao diện (cần backend; key là một key trong `TRUSTAGENT_API_KEYS`, hoặc một chuỗi bất kỳ khi backend chạy `ALLOW_INSECURE_DEV` mà không đặt `TRUSTAGENT_API_KEYS`):
 ```powershell
 cd Frontend; npm ci; $env:BACKEND_URL="http://127.0.0.1:8000"; $env:BACKEND_API_KEY="<key>"; npm run dev
 ```
