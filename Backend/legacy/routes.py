@@ -37,9 +37,7 @@ async def upload_kiem_tra(request: Request, file: Annotated[UploadFile, File()])
             while chunk := await file.read(_CHUNK):
                 size += len(chunk)
                 if size > limit:
-                    raise HTTPException(
-                        status.HTTP_413_CONTENT_TOO_LARGE, f"Tệp vượt giới hạn {limit // 1024} KB."
-                    )
+                    raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"Tệp vượt giới hạn {limit // 1024} KB.")
                 out.write(chunk)
         # TemporaryDirectory removes the file on every exit path, including errors in the flow.
         return await run_document_flow(incident_id, [str(path)])

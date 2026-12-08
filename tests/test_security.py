@@ -90,6 +90,7 @@ def test_docs_hidden_in_production(tmp_path):
     with TestClient(create_app(make_settings(tmp_path, app_env="production"))) as c:
         for path in ("/docs", "/redoc", "/openapi.json"):
             assert c.get(path, headers=ACME).status_code == 404
+            assert c.get(path).status_code == 404
         assert c.get("/health").status_code == 200
 
 
