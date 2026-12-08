@@ -1,0 +1,20 @@
+---
+name: trustagent-harness
+description: Resume a TrustAgent work session and verify it against saved evidence: branch state, verify.py gates, golden eval, CI, and the production smoke test. Use when continuing work on TrustAgent, after a pause, before merging to main, or when recording a verified milestone in docs/HANDOFF.md.
+---
+
+# TrustAgent harness
+
+Đọc `AGENTS.md` và `docs/HANDOFF.md`. Trước khi fetch, xem nhánh hiện tại, remote, độ lệch với `origin/main` (`git status -sb`, `git log --oneline origin/main..HEAD`) và working tree. Chỉ fast-forward khi an toàn; giữ nguyên thay đổi chưa commit của Việt.
+
+## Chạy gate có sẵn
+1. Từ gốc repo, dùng venv của dự án: `.venv\Scripts\Activate.ps1` (tạo venv theo lệnh trong `AGENTS.md` nếu chưa có).
+2. `python scripts/verify.py`. Đọc kết quả từng bước: mọi bước phải PASS, bước SKIPPED phải có lý do in kèm (ví dụ Docker chưa cài).
+3. `python scripts/eval_golden.py`. Accuracy không được thấp hơn `GOLDEN_MIN_ACCURACY` trong `scripts/verify.py`; các ca trượt in ở dòng `MISS`.
+4. Khi cần kiểm hành vi như người dùng: skill `verify-trustagent`.
+5. Sau merge: `gh run list --branch main --limit 3` để xem CI trên `main`, rồi `python scripts/smoke_prod.py --commit <sha của main>` (chờ tối đa 3 phút vì Render free ngủ). Không có `TRUSTAGENT_PROD_SMOKE_KEY` trong môi trường thì bước gọi có key là NOT RUN.
+
+Chẩn đoán từ bước fail đầu tiên. Mỗi bug sửa xong có test hồi quy.
+
+## Nghiệm thu và bàn giao
+Báo từng gate là PASS, FAIL, BLOCKED hoặc NOT RUN kèm bằng chứng: lệnh, số test, link CI, mã HTTP. Ghi đè `docs/HANDOFF.md` theo khung sẵn có: commit, số test, link CI, kết quả production, việc tiếp theo chạy được ngay, việc chờ Việt, `TODO(legal-review)` (lấy danh sách bằng `git grep -n "TODO(legal-review)"`).

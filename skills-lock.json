@@ -1,6 +1,12 @@
 {
   "version": 1,
   "skills": {
+    "add-legal-rule": {
+      "source": "this repository",
+      "author": "Đoàn Hoàng Việt",
+      "file": ".claude/skills/add-legal-rule/SKILL.md",
+      "sha256": "cf235a519105b63a0efb0463524daee42b1f54c3fb417bf1a6573ed1d12bd161"
+    },
     "create-verification-skill": {
       "source": "github.com/cursor/plugins (pstack)",
       "commit": "ecaecf2a4bcdf75d2e0ebfcd3a20dcdbcb2320a8",
@@ -215,6 +221,18 @@
       "license": "Apache-2.0",
       "file": ".claude/skills/security-best-practices/SKILL.md",
       "sha256": "7b3dae1ffc5434d890f3c65c8f552af52d0307fab3b35dec13013c9ca3844c4f"
+    },
+    "trustagent-harness": {
+      "source": "this repository",
+      "author": "Đoàn Hoàng Việt",
+      "file": ".claude/skills/trustagent-harness/SKILL.md",
+      "sha256": "19eccaaf70a27ca403ab1a27f2f441058725f052903a58c3b67a3f1016895af9"
+    },
+    "verify-trustagent": {
+      "source": "this repository",
+      "author": "Đoàn Hoàng Việt",
+      "file": ".claude/skills/verify-trustagent/SKILL.md",
+      "sha256": "e6c7b59e06ba27baf447b1af27689778bcaa4dab2e5b899ec4ab2b534dadeb2e"
     }
   }
 }
