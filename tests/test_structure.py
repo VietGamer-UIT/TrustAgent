@@ -193,3 +193,22 @@ def test_api_reference_is_generated_from_the_code(tmp_path):
         if isinstance(route, APIRoute) and route.include_in_schema:
             for method in route.methods - {"HEAD"}:
                 assert f"### `{method} {route.path}`" in doc
+
+
+def test_readmes_state_the_real_rule_count_and_accuracy_gate():
+    import importlib.util
+
+    from forensics.rules.catalog import ALL_CHECKS
+
+    spec = importlib.util.spec_from_file_location("verify", ROOT / "scripts" / "verify.py")
+    verify = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verify)
+    gate = f"{verify.GOLDEN_MIN_ACCURACY:.2f}"
+    golden = (ROOT / "tests" / "fixtures" / "golden_cases.jsonl").read_text(encoding="utf-8")
+    cases = sum(1 for line in golden.splitlines() if '"id"' in line)
+    en = (ROOT / "README.md").read_text(encoding="utf-8")
+    vi = (ROOT / "README.vi.md").read_text(encoding="utf-8")
+    stated = re.findall(r"(\d+) rules", en) + re.findall(r"(\d+) quy tắc", vi)
+    assert stated and set(stated) == {str(len(ALL_CHECKS))}, stated
+    assert f"below {gate}" in en and f"({gate.replace('.', ',')})" in vi
+    assert f"of {cases} are correct" in en and f"/{cases} ca" in vi
