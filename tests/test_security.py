@@ -163,6 +163,8 @@ def test_security_headers_on_every_response(client):
         assert r.headers["X-Content-Type-Options"] == "nosniff"
         assert r.headers["X-Frame-Options"] == "DENY"
         assert r.headers["Referrer-Policy"] == "no-referrer"
+        assert r.headers["Cache-Control"] == "no-store"
+        assert r.headers["Content-Security-Policy"] == "default-src 'none'; frame-ancestors 'none'"
         assert r.headers["X-Request-ID"]
 
 
@@ -222,3 +224,9 @@ def test_slow_pipeline_times_out(tmp_path):
     with TestClient(app) as c:
         r = c.post("/api/v1/forensics/verify", json={"user_input": BOND}, headers=ACME)
     assert r.status_code == 504
+
+
+def test_swagger_ui_keeps_working_in_development(client):
+    r = client.get("/docs")
+    assert r.status_code == 200
+    assert "Content-Security-Policy" not in r.headers

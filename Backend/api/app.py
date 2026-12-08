@@ -74,6 +74,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_insecure_dev=settings.allow_insecure_dev,
         # Docs paths skip the key check; in production they are not mounted, so they answer 404.
         public_paths=frozenset({"/health"}) | DOCS_PATHS,
+        # Swagger UI (development only; 404 in production) loads its own scripts.
+        csp_exempt_paths=DOCS_PATHS,
         max_body_bytes=settings.max_request_bytes,
         # Multipart framing adds a little on top of the file itself.
         body_limits={UPLOAD_PATH: settings.upload_max_bytes + 16 * 1024},

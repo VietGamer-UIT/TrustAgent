@@ -30,6 +30,9 @@ SECURITY_HEADERS = (
     ("X-Content-Type-Options", "nosniff"),
     ("X-Frame-Options", "DENY"),
     ("Referrer-Policy", "no-referrer"),
+    # JSON only: nothing may be cached by a shared proxy, framed or run as a page.
+    ("Cache-Control", "no-store"),
+    ("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"),
 )
 GENERIC_500 = "Lỗi hệ thống. Vui lòng thử lại sau và gửi kèm mã request_id nếu cần hỗ trợ."
 
@@ -85,6 +88,7 @@ class SecurityMiddleware:
         api_keys: Mapping[str, str],
         allow_insecure_dev: bool,
         public_paths: frozenset[str],
+        csp_exempt_paths: frozenset[str] = frozenset(),
         max_body_bytes: int,
         body_limits: Mapping[str, int],
         rate_limit_per_minute: int,
@@ -93,6 +97,7 @@ class SecurityMiddleware:
         self.api_keys = dict(api_keys)
         self.insecure = allow_insecure_dev and not self.api_keys
         self.public_paths = public_paths
+        self.csp_exempt_paths = csp_exempt_paths
         self.max_body_bytes = max_body_bytes
         self.body_limits = dict(body_limits)
         self.limiter = RateLimiter(rate_limit_per_minute)
@@ -112,7 +117,8 @@ class SecurityMiddleware:
                 started = True
                 headers = MutableHeaders(scope=message)
                 for name, value in SECURITY_HEADERS:
-                    headers.setdefault(name, value)
+                    if name != "Content-Security-Policy" or scope["path"] not in self.csp_exempt_paths:
+                        headers.setdefault(name, value)
                 headers["X-Request-ID"] = request_id
             await send(message)
 
