@@ -1,0 +1,94 @@
+"""Legacy upload hardening: server-side names, size and type limits, temp files removed."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+import legacy.routes
+from api.app import create_app
+from tests.conftest import ACME, make_settings
+
+XML = b"<HDon><DLHDon><TTChung><SHDon>1</SHDon></TTChung></DLHDon></HDon>"
+
+
+@pytest.fixture
+def seen_paths(monkeypatch):
+    paths: list[str] = []
+
+    async def fake_flow(incident_id, evidence_paths):
+        for p in evidence_paths:
+            assert Path(p).is_file()
+            paths.append(p)
+        return {"ma_phien": incident_id}
+
+    monkeypatch.setattr(legacy.routes, "run_document_flow", fake_flow)
+    return paths
+
+
+@pytest.fixture
+def client(tmp_path):
+    app = create_app(make_settings(tmp_path, enable_legacy_document_flow=True, upload_max_bytes=2048))
+    with TestClient(app) as c:
+        yield c
+
+
+def upload(client, name, data, mime="application/xml"):
+    return client.post("/api/v1/kiem-tra/upload", files={"file": (name, data, mime)}, headers=ACME)
+
+
+@pytest.mark.parametrize("name", ["../../evil.xml", "..\\..\\evil.xml", "/etc/passwd.xml", "a b;rm -rf.xml"])
+def test_user_filename_never_reaches_the_save_path(client, seen_paths, name):
+    r = upload(client, name, XML)
+    assert r.status_code == 200
+    saved = Path(seen_paths[-1])
+    assert saved.name not in name and "evil" not in str(saved) and "passwd" not in str(saved)
+    assert saved.suffix == ".xml"
+    assert not saved.exists()  # removed after the request
+
+
+def test_query_param_cannot_choose_the_session_id(client, seen_paths):
+    r = client.post(
+        "/api/v1/kiem-tra/upload?ma_phien=../../x", files={"file": ("a.xml", XML, "application/xml")}, headers=ACME
+    )
+    assert r.status_code == 200
+    assert r.json()["ma_phien"] != "../../x"
+    assert ".." not in seen_paths[-1]
+
+
+def test_too_large_upload_is_rejected(client, seen_paths):
+    r = upload(client, "a.xml", b"<a>" + b"x" * 4096 + b"</a>")
+    assert r.status_code == 413
+    assert seen_paths == []
+
+
+@pytest.mark.parametrize(
+    ("name", "mime"),
+    [
+        ("a.exe", "application/xml"),
+        ("a.xml", "application/x-msdownload"),
+        ("a.pdf", "application/pdf"),
+        ("a", "text/xml"),
+    ],
+)
+def test_wrong_type_is_rejected(client, seen_paths, name, mime):
+    r = upload(client, name, XML, mime)
+    assert r.status_code == 415
+    assert seen_paths == []
+
+
+def test_temp_file_removed_when_flow_fails(tmp_path, monkeypatch):
+    seen: list[str] = []
+
+    async def failing_flow(incident_id, evidence_paths):
+        seen.extend(evidence_paths)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(legacy.routes, "run_document_flow", failing_flow)
+    app = create_app(make_settings(tmp_path, enable_legacy_document_flow=True))
+    with TestClient(app, raise_server_exceptions=False) as c:
+        r = upload(c, "a.xml", XML)
+    assert r.status_code == 500
+    assert seen and not Path(seen[0]).exists()

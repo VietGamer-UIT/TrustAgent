@@ -36,6 +36,6 @@ def answer_legal_question(query: str, settings: Settings) -> tuple[str, str]:
         )
         answer = generate_text(prompt, settings)
     except LLMUnavailable as exc:
-        logger.info("Legal lookup without LLM (%s)", exc)
+        logger.info("Legal lookup without LLM (%s)", type(exc).__name__)
         answer = "\n\n".join(para for _, para in hits[:2])
     return f"{answer}\n\n{DISCLAIMER}", context

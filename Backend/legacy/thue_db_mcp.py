@@ -51,7 +51,7 @@ def _nhat_ky(tool: str, params: dict[str, Any]) -> None:
         "thoi_gian": datetime.now(tz=UTC).isoformat(),
         "may_chu": "thue_db_mcp",
         "cong_cu": tool,
-        "tham_so": params,
+        "tham_so": sorted(params),  # names only: values may be tax codes of individuals
     }
     logger.info(json.dumps(entry, ensure_ascii=False))
 
