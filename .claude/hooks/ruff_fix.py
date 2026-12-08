@@ -29,8 +29,8 @@ def main() -> int:
     except ValueError:
         return 0
     file_path = (payload.get("tool_input") or {}).get("file_path") or ""
-    path = Path(file_path)
-    if path.suffix != ".py" or not path.is_file():
+    path = Path(file_path).resolve()
+    if path.suffix != ".py" or not path.is_file() or not path.is_relative_to(ROOT):
         return 0
     ruff = find_ruff()
     if ruff is None:
