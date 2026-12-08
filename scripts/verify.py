@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -77,8 +78,9 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def _http(method: str, url: str, body: bytes | None = None) -> tuple[int, bytes]:
-    req = urllib.request.Request(url, data=body, method=method, headers={"Content-Type": "application/json"})
+def _http(method: str, url: str, body: bytes | None = None, key: str | None = None) -> tuple[int, bytes]:
+    headers = {"Content-Type": "application/json", **({"X-API-Key": key} if key else {})}
+    req = urllib.request.Request(url, data=body, method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return resp.status, resp.read()
@@ -114,6 +116,7 @@ def step_smoke_and_pip_check() -> None:
         record("pip check", "PASS" if run(check) == 0 else "FAIL")
 
         port = _free_port()
+        smoke_key = secrets.token_urlsafe(24)
         env = {
             k: v
             for k, v in os.environ.items()
@@ -121,8 +124,9 @@ def step_smoke_and_pip_check() -> None:
         }
         env.update(
             DATABASE_URL=f"sqlite+aiosqlite:///{(Path(tmp) / 'smoke.db').as_posix()}",
-            APP_ENV="development",
-            ALLOW_INSECURE_DEV="true",
+            # Production mode: proves the app starts with keys and enforces them.
+            APP_ENV="production",
+            TRUSTAGENT_API_KEYS=f"smoke:{smoke_key}",
             # Explicit values win over a local .env, so the smoke test never calls Gemini.
             TRUSTAGENT_LLM_EXTRACTION="false",
             PYTHONPATH="",
@@ -147,17 +151,17 @@ def step_smoke_and_pip_check() -> None:
             if status != 200:
                 record("smoke", "FAIL", "server did not answer /health")
                 return
+            payload = json.dumps({"user_input": "Phát hành trái phiếu 100 tỷ, chưa kiểm toán BCTC"}).encode()
+            url = f"{base}/api/v1/forensics/verify"
             try:
-                body_status, body = _http(
-                    "POST",
-                    f"{base}/api/v1/forensics/verify",
-                    json.dumps({"user_input": "Phát hành trái phiếu 100 tỷ, chưa kiểm toán BCTC"}).encode(),
-                )
+                no_key, _ = _http("POST", url, payload)
+                body_status, body = _http("POST", url, payload, key=smoke_key)
+                docs, _ = _http("GET", f"{base}/docs")
             except OSError as exc:
-                record("smoke", "FAIL", f"verify request failed: {exc}")
+                record("smoke", "FAIL", f"request failed: {exc}")
                 return
-            ok = status == 200 and body_status == 200 and b"z3_status" in body
-            record("smoke", "PASS" if ok else "FAIL", f"health={status} verify={body_status}")
+            ok = body_status == 200 and b"z3_status" in body and no_key == 401 and docs == 404
+            record("smoke", "PASS" if ok else "FAIL", f"verify={body_status} no-key={no_key} docs={docs}")
         finally:
             server.terminate()
             try:
