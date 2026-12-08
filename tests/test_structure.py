@@ -42,11 +42,26 @@ def test_no_runtime_module_imports_the_old_gemini_sdk():
         str(p.relative_to(ROOT))
         for p in runtime_python_files()
         if any(m == "google.generativeai" or m.startswith("google.generativeai.") for m in imported_modules(p))
+        # also catches importlib.import_module("google.generativeai") and similar
+        or "generativeai" in p.read_text(encoding="utf-8")
     ]
     assert offenders == []
+    for req in ("requirements.txt", "requirements-dev.txt"):
+        assert "google-generativeai" not in requirement_names(ROOT / req)
 
 
-RUNTIME_DENYLIST = {"playwright", "sentence-transformers", "datasets", "torch", "chromadb", "transformers"}
+RUNTIME_DENYLIST = {
+    "playwright",
+    "sentence-transformers",
+    "datasets",
+    "torch",
+    "chromadb",
+    "transformers",
+    "google-generativeai",
+    "langgraph",
+    "langchain",
+    "langchain-core",
+}
 
 
 def requirement_names(path: Path) -> set[str]:
