@@ -160,11 +160,11 @@ export default function AuditTrailPage() {
         <div className="mb-3 inline-flex items-center gap-2 text-teal-400/90">
           <ScrollText className="h-5 w-5" />
           <span className="text-[11px] font-semibold uppercase tracking-[0.18em]">
-            TrustAgent · Nhật ký kiểm chứng
+            TrustAgent · Nhật ký kiểm tra
           </span>
         </div>
         <h1 className="font-display text-3xl font-bold tracking-tight text-white md:text-4xl">
-          Nhật ký kiểm chứng
+          Nhật ký kiểm tra
         </h1>
         <p className="mt-2 text-sm text-slate-400">
           <span className="font-mono text-teal-300/80">{total}</span> bản ghi
