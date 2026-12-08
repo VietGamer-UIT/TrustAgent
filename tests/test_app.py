@@ -13,6 +13,12 @@ def test_health_ok(client):
     assert response.json()["status"] == "ok"
 
 
+def test_health_reports_the_deployed_commit(tmp_path, monkeypatch):
+    monkeypatch.setenv("RENDER_GIT_COMMIT", "0123456789abcdef")
+    with TestClient(create_app(make_settings(tmp_path))) as c:
+        assert c.get("/health").json()["commit"] == "0123456"
+
+
 def test_audit_returns_schema_without_llm_key(client):
     response = client.post(
         "/api/v1/audit", json={"description": "Công ty phát hành trái phiếu doanh nghiệp."}, headers=ACME

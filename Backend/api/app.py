@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
@@ -56,9 +57,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.db = db
     app.state.pipeline = AuditPipeline(settings)
 
+    # Render sets RENDER_GIT_COMMIT; the smoke test compares it with the commit just merged.
+    commit = os.environ.get("RENDER_GIT_COMMIT", "")[:7]
+
     @app.get("/health", tags=["ops"])
     async def health() -> dict[str, str]:
-        return {"status": "ok", "version": VERSION}
+        return {"status": "ok", "version": VERSION, "commit": commit}
 
     app.include_router(b2b.router)
     app.include_router(forensics.router)

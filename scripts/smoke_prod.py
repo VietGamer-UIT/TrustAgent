@@ -1,0 +1,89 @@
+"""Smoke-test a deployed TrustAgent API.
+
+Usage: python scripts/smoke_prod.py [base_url] [--wait SECONDS] [--commit SHA]
+  base_url  default https://trustagent-api.onrender.com
+  --wait    keep retrying /health this long first (Render free services sleep); default 180
+  --commit  also wait until /health reports this commit (first 7 characters), i.e. the new deploy is live
+
+Checks /health is 200, a protected route without a key is 401, /docs is 404. If TRUSTAGENT_PROD_SMOKE_KEY
+is set in the environment, also posts one audit with it; otherwise that check is NOT RUN.
+Exit code 0 only if every check that ran passed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+
+DEFAULT_URL = "https://trustagent-api.onrender.com"
+SAMPLE = "Doanh nghiệp chậm nộp thuế 10 ngày"
+
+
+def call(method: str, url: str, body: dict | None = None, key: str | None = None) -> tuple[int, bytes]:
+    data = json.dumps(body).encode() if body is not None else None
+    headers = {"Content-Type": "application/json"} if data else {}
+    if key:
+        headers["X-API-Key"] = key
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Smoke-test a deployed TrustAgent API.")
+    parser.add_argument("base_url", nargs="?", default=DEFAULT_URL)
+    parser.add_argument("--wait", type=int, default=180)
+    parser.add_argument("--commit", default=None)
+    opts = parser.parse_args()
+    base = opts.base_url.rstrip("/")
+    wait = opts.wait
+    commit = opts.commit[:7] if opts.commit else None
+
+    deadline = time.monotonic() + wait
+    health = 0
+    while True:
+        try:
+            health, body = call("GET", f"{base}/health")
+        except OSError:
+            health, body = 0, b""
+        live = health == 200 and (commit is None or json.loads(body).get("commit") == commit)
+        if live or time.monotonic() > deadline:
+            break
+        time.sleep(10)
+
+    results: list[tuple[str, str, str]] = [
+        ("GET /health", "PASS" if health == 200 else "FAIL", f"{health} {body[:80]!r}")
+    ]
+    if commit and health == 200:
+        deployed = json.loads(body).get("commit")
+        results.append(("deployed commit", "PASS" if deployed == commit else "FAIL", f"{deployed} vs {commit}"))
+    if health == 200:
+        no_key, _ = call("POST", f"{base}/api/v1/audit", {"description": SAMPLE})
+        results.append(("POST /api/v1/audit without key", "PASS" if no_key == 401 else "FAIL", str(no_key)))
+        docs, _ = call("GET", f"{base}/docs")
+        results.append(("GET /docs", "PASS" if docs == 404 else "FAIL", str(docs)))
+        key = os.environ.get("TRUSTAGENT_PROD_SMOKE_KEY")
+        if key:
+            status, body = call("POST", f"{base}/api/v1/audit", {"description": SAMPLE}, key=key)
+            verdict = json.loads(body).get("status") if status == 200 else None
+            results.append(
+                ("POST /api/v1/audit with key", "PASS" if verdict == "violation" else "FAIL", f"{status} {verdict}")
+            )
+        else:
+            results.append(("POST /api/v1/audit with key", "NOT RUN", "TRUSTAGENT_PROD_SMOKE_KEY not set"))
+
+    for name, outcome, detail in results:
+        print(f"{outcome:8} {name}  ({detail})")
+    return 1 if any(outcome == "FAIL" for _, outcome, _ in results) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
