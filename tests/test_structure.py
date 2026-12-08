@@ -153,3 +153,24 @@ def test_frontend_env_example_lists_every_server_variable():
     used -= {"NODE_ENV"}
     assert not {v for v in used if v.startswith("NEXT_PUBLIC_")}, "the browser bundle must not read env vars"
     assert used - _example_vars(ROOT / "Frontend" / ".env.local.example") == set()
+
+
+def test_api_reference_is_generated_from_the_code(tmp_path):
+    import sys
+
+    from fastapi.routing import APIRoute
+
+    from api.app import create_app
+    from tests.conftest import make_settings
+
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import gen_api_docs
+
+    doc = (ROOT / "docs" / "API.md").read_text(encoding="utf-8")
+    assert doc == gen_api_docs.render(), "docs/API.md is stale: run python scripts/gen_api_docs.py"
+
+    app = create_app(make_settings(tmp_path, enable_legacy_document_flow=True))
+    for route in app.routes:
+        if isinstance(route, APIRoute) and route.include_in_schema:
+            for method in route.methods - {"HEAD"}:
+                assert f"### `{method} {route.path}`" in doc
