@@ -1,15 +1,15 @@
 """Find Vietnamese money amounts in free text and convert them to exact VND integers.
 
 Handles "500 triệu", "1,5 tỷ" (decimal comma), "1.500 tỷ" / "2,000 tỷ" / "40,000,000 VND" (thousands
-separators), "500.000.000đ", "30 tr", "50 million" and compound forms like "2 tỷ 500 triệu".
-Arithmetic is exact (Decimal -> int), so any length of digits is safe.
+separators), "120.000.000,00 đồng" and "1,234.5 triệu" (both separator styles), "500.000.000đ", "30 tr",
+"50 million" and compound forms like "2 tỷ 500 triệu". Arithmetic uses integers, so it is exact at any length.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 
 _UNITS = {
     "tỷ": 10**9,
@@ -28,7 +28,10 @@ _UNITS = {
 _UNIT_ALT = "|".join(sorted(map(re.escape, _UNITS), key=len, reverse=True))
 # The number must start and end at a digit boundary; the unit must not run into a following letter.
 _AMOUNT_RE = re.compile(rf"(?<![\d.,])(\d+(?:[.,]\d+)*)\s*({_UNIT_ALT})(?![a-zà-ỹđ])", re.IGNORECASE)
-_THOUSANDS_RE = re.compile(r"\d{1,3}(?:([.,])\d{3})(?:\1\d{3})*")
+# Thousands groups: first group 1-3 digits without a leading zero, then groups of exactly 3,
+# optionally followed by a decimal part written with the other separator.
+_DOT_THOUSANDS = re.compile(r"[1-9]\d{0,2}(?:\.\d{3})+(?:,\d+)?")
+_COMMA_THOUSANDS = re.compile(r"[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?")
 
 
 @dataclass(frozen=True)
@@ -38,19 +41,19 @@ class Amount:
     vnd: int
 
 
-def _number(text: str) -> Decimal | None:
+def _number(text: str) -> Fraction | None:
     if text.isdigit():
-        pass
-    elif _THOUSANDS_RE.fullmatch(text):  # 1.500 / 2,000 / 40,000,000: separators, not decimals
-        text = re.sub(r"[.,]", "", text)
-    elif text.count(",") + text.count(".") == 1:  # 1,5 / 1.5: one decimal mark
+        return Fraction(int(text))
+    if _DOT_THOUSANDS.fullmatch(text):
+        text = text.replace(".", "").replace(",", ".")
+    elif _COMMA_THOUSANDS.fullmatch(text):
+        text = text.replace(",", "")
+    elif text.count(",") + text.count(".") == 1:  # 1,5 / 1.5 / 0,500: a single decimal mark
         text = text.replace(",", ".")
     else:
         return None
-    try:
-        return Decimal(text)
-    except InvalidOperation:
-        return None
+    whole, _, frac = text.partition(".")
+    return Fraction(int(whole)) + (Fraction(int(frac), 10 ** len(frac)) if frac else 0)
 
 
 def find_amounts(text: str) -> list[Amount]:
@@ -63,8 +66,8 @@ def find_amounts(text: str) -> list[Amount]:
         unit = _UNITS[m.group(2).lower()]
         vnd = int(number * unit)
         prev = found[-1] if found else None
-        # Compound "X tỷ Y triệu": a smaller unit right after a larger one adds up.
-        if prev and text[prev.end : m.start()].strip() in ("", "và") and 1 < unit < prev.vnd and vnd < 10**9:
+        # Compound "X tỷ Y triệu": a smaller unit directly after a larger one adds up.
+        if prev and not text[prev.end : m.start()].strip() and 1 < unit < prev.vnd and vnd < 10**9:
             found[-1] = Amount(prev.start, m.end(), prev.vnd + vnd)
             continue
         found.append(Amount(m.start(), m.end(), vnd))

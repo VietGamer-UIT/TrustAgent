@@ -142,3 +142,72 @@ def test_money_amounts(raw, vnd):
 def test_tax_amounts_use_the_shared_money_parser():
     assert KP.parse_vn_tax_mgmt("Doanh nghiệp hoàn thuế 1,5 tỷ").refund_amount_million_vnd == 1500
     assert KP.parse_vn_tax_mgmt("Công ty nợ thuế 2.000.000.000 đồng").tax_debt_million_vnd == 2000
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Hợp đồng trị giá 1 tỷ, phạt 20% nếu giao hàng chậm, không phạt nếu do bất khả kháng",
+        "Hợp đồng trị giá 1 tỷ, bên A không phạt bên B lần đầu, lần sau phạt 20%",
+        "Hợp đồng trị giá 1 tỷ, phạt 20%. Bên B chưa phạt lần nào",
+        "Hợp đồng mua bán trị giá 1 tỷ. Các bên thỏa thuận về phạt vi phạm và bồi thường thiệt hại theo quy định "
+        "pháp luật. Mức phạt là 15% giá trị hợp đồng.",
+        "Hợp đồng trị giá 1 tỷ, phạt 120.000.000,00 đồng",
+        "Hợp đồng trị giá 1 tỷ, phạt 1.234,5 triệu",
+        "Hợp đồng trị giá 1 tỷ và 300 triệu tiền cọc, phạt 90 triệu",
+        "Hợp đồng trị giá 1 tỷ, phạt 5% tương đương 150 triệu",
+    ],
+)
+def test_any_penalty_clause_over_the_cap_is_caught(pipeline, text):
+    out = pipeline.run(text)
+    assert out.scenario == "vn_contract_penalty"
+    assert out.z3_status == "UNSAT"
+
+
+@pytest.mark.parametrize(
+    ("text", "scenario"),
+    [
+        (
+            "Ký hợp đồng trị giá 1 tỷ với đối tác quảng cáo, chia sẻ số điện thoại và CCCD của khách hàng mà không "
+            "có sự đồng ý, phạt 50 triệu nếu vi phạm",
+            "vn_data_protection",
+        ),
+        (
+            "Bệnh viện ký hợp đồng 2 tỷ chuyển hồ sơ bệnh án bệnh nhân ra nước ngoài không mã hóa, phạt 100 triệu",
+            "vn_data_protection",
+        ),
+        ("Hợp đồng dịch vụ trị giá 1 tỷ, phạt 50 triệu, bị hack rò rỉ mật khẩu người dùng", "vn_data_protection"),
+        ("Hợp đồng chào bán cho nhà đầu tư chuyên nghiệp 50 tỷ, phạt 1 tỷ, chưa kiểm toán BCTC", "vn_bond"),
+        (
+            "Hợp đồng với sàn thương mại điện tử trị giá 1 tỷ, phạt 50 triệu, nhà cung cấp nước ngoài chưa đăng ký MST",
+            "vn_tax_register",
+        ),
+    ],
+)
+def test_specific_keywords_beat_contract_wording(text, scenario):
+    assert KP.detect_scenario(text).value == scenario
+
+
+@pytest.mark.parametrize(
+    ("raw", "vnd"),
+    [
+        ("120.000.000,00 đồng", 120_000_000),
+        ("1.234,5 triệu", 1_234_500_000),
+        ("1,234.5 triệu", 1_234_500_000),
+        ("0,500 tỷ", 500_000_000),
+        ("1234567890123456789012345678901 triệu", 1234567890123456789012345678901 * 10**6),
+    ],
+)
+def test_money_formats(raw, vnd):
+    assert [a.vnd for a in find_amounts(raw)] == [vnd]
+
+
+def test_compound_amounts_do_not_merge_across_va():
+    assert [a.vnd for a in find_amounts("1 tỷ và 300 triệu")] == [10**9, 300 * 10**6]
+
+
+def test_tax_amounts_anchor_on_the_right_keyword():
+    tax = KP.parse_vn_tax_mgmt("Công ty hoàn thành kê khai thuế, đề nghị hoàn thuế 2 tỷ")
+    assert tax.refund_amount_million_vnd == 2000
+    tax = KP.parse_vn_tax_mgmt("Đề nghị hoàn thuế 500 triệu, nợ thuế 200 triệu")
+    assert tax.refund_amount_million_vnd == 500 and tax.tax_debt_million_vnd == 200
