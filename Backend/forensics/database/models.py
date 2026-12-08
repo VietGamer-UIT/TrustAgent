@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from typing import Any
 
 from sqlalchemy import (
     JSON,
@@ -131,21 +130,6 @@ class AuditLog(Base):
         nullable=True,
         comment="Tổng thời gian xử lý (milliseconds)",
     )
-
-    def to_dict(self) -> dict[str, Any]:
-        """Chuyển record thành dict để serialize JSON."""
-        return {
-            "id": self.id,
-            "created_at": (self.created_at.isoformat() + "Z").replace("+00:00Z", "Z") if self.created_at else None,
-            "user_input": self.user_input,
-            "scenario_type": self.scenario_type,
-            "legal_thresholds": self.legal_thresholds,
-            "z3_status": self.z3_status,
-            "is_compliant": self.is_compliant,
-            "violations": self.violations or [],
-            "explanation": self.explanation,
-            "duration_ms": self.duration_ms,
-        }
 
     def __repr__(self) -> str:
         return f"<AuditLog id={self.id[:8]}... status={self.z3_status} compliant={self.is_compliant}>"

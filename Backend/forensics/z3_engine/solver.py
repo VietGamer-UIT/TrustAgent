@@ -78,10 +78,6 @@ class TrustAgentSolver:
         """Remove a registered rule by name."""
         self._rules.pop(rule_name, None)
 
-    def get_registered_rules(self) -> list[str]:
-        """Return names of all registered rules."""
-        return list(self._rules.keys())
-
     def verify(
         self,
         data: dict[str, Any],
