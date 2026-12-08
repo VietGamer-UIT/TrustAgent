@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncGenerator, Callable
+from dataclasses import asdict
 from typing import TypeVar
 
 import anyio.to_thread
 from fastapi import HTTPException, Request, status
 
+from api.schemas import AuditResult
 from forensics.database.repository import AuditRepository
 from forensics.pipeline import AuditOutcome, AuditPipeline
 from forensics.privacy import redact_pii
@@ -48,14 +50,9 @@ async def run_and_record(
     """Redact, run the pipeline under the deadline, store the redacted input."""
     clean = redact_pii(text)
     outcome = await run_blocking(request, pipeline.run, clean)
-    record = await repo.save(
-        user_input=clean,
-        scenario_type=outcome.scenario,
-        legal_thresholds=outcome.legal_thresholds,
-        z3_status=outcome.z3_status,
-        is_compliant=outcome.is_compliant,
-        violations=outcome.violations,
-        explanation=outcome.explanation,
-        duration_ms=outcome.duration_ms,
-    )
+    record = await repo.save(user_input=clean, outcome=outcome)
     return record.id, outcome
+
+
+def to_result(audit_id: str, outcome: AuditOutcome) -> AuditResult:
+    return AuditResult(audit_id=audit_id, is_compliant=outcome.is_compliant, **asdict(outcome))

@@ -19,14 +19,16 @@ def test_audit_returns_schema_without_llm_key(client):
     )
     assert response.status_code == 200
     body = response.json()
-    assert set(body) >= {
+    assert set(body) == {
         "audit_id",
-        "is_compliant",
-        "z3_status",
         "scenario",
+        "status",
+        "is_compliant",
         "violations",
+        "missing_facts",
         "explanation",
         "extraction_mode",
+        "confidence",
         "duration_ms",
     }
     assert body["extraction_mode"] == "keyword"
