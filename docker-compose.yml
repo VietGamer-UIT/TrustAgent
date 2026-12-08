@@ -1,74 +1,45 @@
-
+# Local stack: Postgres, API and web UI. Ports bind to 127.0.0.1 only.
+# Needs POSTGRES_PASSWORD in .env (see .env.example).
 services:
   db:
     image: postgres:15-alpine
-    container_name: trustagent-db
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: trustagent_db
-    ports:
-      - "5432:5432"
+      POSTGRES_USER: trustagent
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: trustagent
     volumes:
       - pgdata:/var/lib/postgresql/data
-    networks:
-      - trustagent-network
-    restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -U trustagent"]
       interval: 5s
       timeout: 5s
       retries: 5
+    restart: unless-stopped
 
   backend:
-    build:
-      context: ./Backend
-      dockerfile: Dockerfile
-    container_name: trustagent-backend
-    ports:
-      - "8000:8000"
-    env_file:
-      - ./.env
+    build: .
+    env_file: .env
     environment:
-      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/trustagent_db
-      # Đồng bộ key cho Forensics (đọc GEMINI_API_KEY hoặc GOOGLE_API_KEY)
-      - GEMINI_API_KEY=${GEMINI_API_KEY:-${GOOGLE_API_KEY:-}}
-      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-${GEMINI_API_KEY:-}}
+      DATABASE_URL: postgresql+asyncpg://trustagent:${POSTGRES_PASSWORD}@db:5432/trustagent
+    ports:
+      - "127.0.0.1:8000:8000"
     depends_on:
       db:
         condition: service_healthy
-    volumes:
-      - ./Backend:/app
-      - ./Backend/uploads:/app/uploads
-      - ./Backend/rag/chroma_db:/app/rag/chroma_db
-      # Cho forensics.config đọc được file .env gốc
-      - ./.env:/app/../.env:ro
-    networks:
-      - trustagent-network
     restart: unless-stopped
 
   frontend:
     build:
       context: ./Frontend
-      dockerfile: Dockerfile
       args:
-        - BACKEND_URL=http://backend:8000
-        - NEXT_PUBLIC_API_URL=
-    container_name: trustagent-frontend
-    ports:
-      - "3000:3000"
+        BACKEND_URL: http://backend:8000
     environment:
-      - NEXT_PUBLIC_API_URL=
-      - BACKEND_URL=http://backend:8000
+      BACKEND_URL: http://backend:8000
+    ports:
+      - "127.0.0.1:3000:3000"
     depends_on:
       - backend
-    networks:
-      - trustagent-network
     restart: unless-stopped
 
 volumes:
   pgdata:
-
-networks:
-  trustagent-network:
-    driver: bridge
