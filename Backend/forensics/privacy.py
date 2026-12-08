@@ -21,17 +21,24 @@ EMAIL = "[EMAIL]"
 ACCOUNT = "[ACCOUNT]"
 ID_CARD = "[ID]"
 PHONE = "[PHONE]"
-PLACEHOLDERS = (EMAIL, ACCOUNT, ID_CARD, PHONE)
+CARD = "[CARD]"
+PLACEHOLDERS = (EMAIL, ACCOUNT, ID_CARD, PHONE, CARD)
 
 _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+"), EMAIL),
-    # Bank account: 8+ digits after an account keyword (6-digit "TK 131101" is a ledger account), possibly grouped.
+    # Bank account: 8+ digits after an account keyword (6-digit "TK 131101" is a ledger account), possibly grouped,
+    # with up to four words between them ("tài khoản số", "STK là", "tài khoản ngân hàng Techcombank").
     (
         re.compile(
-            rf"(?i)\b(STK|TK|số\s+tài\s+khoản|tài\s+khoản(?:\s+ngân\s+hàng)?)(\s*:?\s*)\d(?:{_SEP}\d){{7,29}}{_END}"
+            rf"(?i)\b(STK|TK|số\s+tài\s+khoản|tài\s+khoản)((?:\s*:?\s*[^\d\s:]+){{0,4}}?\s*:?\s*)\d(?:{_SEP}\d){{7,29}}{_END}"
         ),
         rf"\1\2{ACCOUNT}",
     ),
+    # Passport: a letter and 7-8 digits after its keyword.
+    (re.compile(r"(?i)\b(hộ\s+chiếu|passport)(\s*(?:số)?\s*:?\s*)[A-Z]\d{7,8}\b"), rf"\1\2{ID_CARD}"),
+    # Payment card: 13-19 digits, possibly grouped by spaces or dashes. Before the CCCD pattern, which would
+    # otherwise take the last 12 digits and leave the prefix.
+    (re.compile(rf"{_START}\d(?:[\s\-]?\d){{12,18}}{_END}"), CARD),
     # ID card (9 or 12 digits): only after its keyword (bare 9-digit numbers are usually amounts).
     (
         re.compile(
@@ -53,6 +60,20 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     # Landline: 0, +84 or a bracketed (0)2x area code, then 8 digits.
     (re.compile(rf"(?<!\+){_START}(?:\(\s*0?2\d\s*\)|(?:\+84\s?|0)2\d)(?:{_SEP}\d){{8}}{_END}"), PHONE),
 )
+# Any other run of 9 or more digits (a personal tax code, an account written without its keyword) is treated as
+# an identifier. Amounts and head counts the rules read are masked before this runs, so verdicts do not change.
+_LONG_NUMBER = re.compile(rf"{_START}\d+(?:[\s.\-]\d+)*{_END}")
+_LONG_NUMBER_DIGITS = 9
+# "1.000.000.000.000" is a quantity written with thousands separators, not an identifier.
+_THOUSANDS = re.compile(r"[1-9]\d{0,2}(?:\.\d{3})+")
+
+
+def _long_number(m: re.Match[str]) -> str:
+    number = m.group(0)
+    if sum(c.isdigit() for c in number) < _LONG_NUMBER_DIGITS or _THOUSANDS.fullmatch(number):
+        return number
+    return ID_CARD
+
 
 # Quantities are swapped for digit-free private-use tokens while the patterns run, so an identifier
 # can never take digits from an amount ("CMND 123456789 500 triệu") nor hide behind one.
@@ -85,4 +106,5 @@ def redact_pii(text: str) -> str:
     # digits, so this ends.
     while (redacted := _redact_once(masked)) != masked:
         masked = redacted
+    masked = _LONG_NUMBER.sub(_long_number, masked)
     return _MASK.sub(lambda m: kept[ord(m.group(1)) - _MASK_BASE], masked)
