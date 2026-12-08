@@ -60,3 +60,8 @@ results.json
 results.csv
 oof_results.csv
 policy_h_oof_results.csv
+
+# Claude Code local state
+.claude/runlog.md
+.claude/settings.local.json
+.claude/final-report.md
