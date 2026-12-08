@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from forensics.privacy import redact_pii
+from forensics.privacy import PLACEHOLDERS, redact_pii
 
 
 @pytest.mark.parametrize(
@@ -42,3 +42,27 @@ def test_identifiers_are_removed(raw, secret):
 )
 def test_legal_facts_survive(text):
     assert redact_pii(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Phát hành trái phiếu 100 tỷ, chưa kiểm toán BCTC. Gọi 0912345678",
+        "Phát hành trái phiếu 100 tỷ, chưa kiểm toán BCTC, email a@b.vn, STK 0123456789012",
+        "Hợp đồng trị giá 500 triệu, phạt 60 triệu, liên hệ 0912345678",
+    ],
+)
+def test_redaction_does_not_change_the_detected_scenario(text):
+    from forensics.semantic.parser import KeywordParser
+
+    kp = KeywordParser()
+    raw = text.replace("0912345678", "").replace("a@b.vn", "").replace("0123456789012", "")
+    assert kp.detect_scenario(redact_pii(text)) == kp.detect_scenario(raw)
+
+
+@pytest.mark.parametrize("placeholder", PLACEHOLDERS)
+def test_placeholders_trigger_no_scenario(placeholder):
+    from forensics.semantic.parser import KeywordParser
+    from forensics.semantic.schemas import ScenarioType
+
+    assert KeywordParser().detect_scenario(f"Nội dung {placeholder} khác") == ScenarioType.UNKNOWN
