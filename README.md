@@ -58,7 +58,7 @@ Backend/
   forensics/         parser, legal thresholds, Z3 rules, audit log storage
   legacy/            old invoice upload flow, mounted only if ENABLE_LEGACY_DOCUMENT_FLOW=true
 Frontend/            Next.js UI: compliance check and audit log
-scripts/             verify.py, probe_api.py
+scripts/             verify.py, eval_golden.py, update_skills_lock.py
 tests/
 ```
 

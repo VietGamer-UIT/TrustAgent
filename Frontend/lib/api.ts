@@ -1,41 +1,49 @@
 // TrustAgent API client. The browser only talks to its own origin; the
 // Next.js server forwards /api/v1/* to the backend.
 
-export interface ForensicsViolation {
-  rule_name: string
-  rule_description: string
-  severity: string
-  violation_detail: string
+export type AuditStatus = 'compliant' | 'violation' | 'needs_review' | 'out_of_scope'
+
+export interface Violation {
+  rule: string
+  title: string
+  detail: string
   legal_reference: string
 }
 
-export interface ForensicsVerifyResponse {
+export interface MissingFact {
+  fact: string
+  question: string
+}
+
+export interface AuditResult {
   audit_id: string
-  scenario_type: string
-  z3_status: string
+  scenario: string
+  status: AuditStatus
   is_compliant: boolean
-  violations: ForensicsViolation[]
-  legal_thresholds: Record<string, unknown>
+  violations: Violation[]
+  missing_facts: MissingFact[]
   explanation: string
-  extraction_mode: string
+  extraction_mode: 'keyword' | 'llm'
+  confidence: number
   duration_ms: number
 }
 
-export interface ForensicsAuditRecord {
+export interface AuditRecord {
   id: string
   created_at: string
   user_input: string
-  scenario_type: string | null
-  legal_thresholds: Record<string, unknown> | null
-  z3_status: string | null
-  is_compliant: boolean | null
-  violations: Partial<ForensicsViolation>[] | null
-  explanation: string | null
-  duration_ms: number | null
+  scenario_type: string
+  status: AuditStatus
+  violations: Violation[]
+  missing_facts: MissingFact[]
+  explanation: string
+  extraction_mode: string
+  confidence: number
+  duration_ms: number
 }
 
-export interface ForensicsAuditListResponse {
-  items: ForensicsAuditRecord[]
+export interface AuditListResponse {
+  items: AuditRecord[]
   total: number
   limit: number
   offset: number
@@ -78,7 +86,7 @@ export function extractErrorMessage(err: unknown): string {
 }
 
 /** Check one description against the legal rules and record it in the audit log. */
-export function forensicsVerify(userInput: string): Promise<ForensicsVerifyResponse> {
+export function forensicsVerify(userInput: string): Promise<AuditResult> {
   return request('/api/v1/forensics/verify', {
     method: 'POST',
     body: JSON.stringify({ user_input: userInput }),
@@ -90,8 +98,8 @@ export function forensicsListAudits(params: {
   limit?: number
   offset?: number
   scenario_type?: string
-  is_compliant?: boolean
-} = {}): Promise<ForensicsAuditListResponse> {
+  status?: AuditStatus
+} = {}): Promise<AuditListResponse> {
   const query = new URLSearchParams()
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined) query.set(key, String(value))

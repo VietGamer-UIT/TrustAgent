@@ -3,123 +3,71 @@
 import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
-  Shield, Play, Loader2, CheckCircle2, XCircle, AlertTriangle,
-  Sparkles, Zap, Scale, Clock, Database,
+  Shield, Play, Loader2, CheckCircle2, XCircle, AlertTriangle, HelpCircle,
+  Sparkles, Zap, Scale, Clock,
 } from 'lucide-react'
 import {
   forensicsVerify,
-  ForensicsVerifyResponse,
-  ForensicsViolation,
+  AuditResult,
+  AuditStatus,
+  MissingFact,
+  Violation,
   extractErrorMessage,
 } from '@/lib/api'
+import { STATUS_LABELS, STATUS_TONE, scenarioLabel } from '@/lib/labels'
 
+// Each example was run through the keyword engine; the comment is its result.
 const EXAMPLES = [
   {
-    label: 'Sinh trắc học',
+    label: 'Sinh trắc học', // violation: DP-ACCESS
     text: 'Hệ thống xử lý vân tay 500 nhân viên, chưa có phân quyền truy cập',
   },
   {
-    label: 'Chuyển biên giới',
-    text: 'Chuyển dữ liệu GPS nhân viên lên AWS, nộp hồ sơ sau 80 ngày',
+    label: 'Tuân thủ', // compliant
+    text: 'Hệ thống chấm công bằng vân tay nhân viên, có phân quyền truy cập và mã hóa AES-256',
   },
   {
-    label: 'Tuân thủ',
-    text: 'Lưu tên và SĐT khách hàng, có mã hóa AES-256 và RBAC',
+    label: 'Chậm nộp thuế', // violation: TAX-LATE-PAYMENT
+    text: 'Doanh nghiệp chậm nộp thuế 10 ngày',
   },
   {
-    label: 'Trái phiếu',
-    text: 'Phát hành trái phiếu 100 tỷ, chưa kiểm toán BCTC',
+    label: 'Trái phiếu', // violation: BOND-AUDITED-FS
+    text: 'Phát hành trái phiếu riêng lẻ 100 tỷ, chưa kiểm toán báo cáo tài chính',
   },
   {
-    label: 'Phạt hợp đồng',
-    text: 'Hợp đồng mua bán trị giá 500 triệu, điều khoản phạt vi phạm 60 triệu',
+    label: 'Thiếu dữ kiện', // needs_review: asks for the breached value
+    text: 'Hợp đồng mua bán trị giá 500 triệu, phạt vi phạm 30 triệu',
   },
 ]
 
-const RULE_LABELS: Record<string, string> = {
-  vn_data_protection_nd356: 'Bảo vệ dữ liệu cá nhân (NĐ 356/2025)',
-  vn_data_law_nd165: 'Luật dữ liệu (NĐ 165/2025)',
-  vn_bond_nd200: 'Trái phiếu doanh nghiệp (NĐ 200/2026)',
-  vn_tax_mgmt_nd252: 'Quản lý thuế (NĐ 252/2026)',
-  vn_tax_register_tt90: 'Đăng ký thuế (TT 90/2026)',
-  vn_contract_penalty_ltm2005: 'Phạt vi phạm hợp đồng (Điều 301 Luật Thương mại 2005)',
+const STATUS_ICON: Record<AuditStatus, typeof CheckCircle2> = {
+  violation: XCircle,
+  compliant: CheckCircle2,
+  needs_review: HelpCircle,
+  out_of_scope: AlertTriangle,
 }
 
-const THRESHOLD_LABELS: Record<string, string> = {
-  CROSS_BORDER_DOSSIER_DAYS: 'Thời hạn nộp hồ sơ chuyển dữ liệu xuyên biên giới',
-  NATIONAL_SECURITY_BASIC_THRESHOLD: 'Ngưỡng bản ghi dữ liệu cơ bản (an ninh quốc gia)',
-  NATIONAL_SECURITY_SENSITIVE_THRESHOLD: 'Ngưỡng bản ghi dữ liệu nhạy cảm (an ninh quốc gia)',
-  BREACH_NOTICE_HOURS: 'Thời hạn thông báo sự cố lộ dữ liệu (giờ)',
-  BREACH_RETENTION_YEARS: 'Thời gian lưu hồ sơ sự cố (năm)',
-  IMPORTANT_DATA_REVIEW_DAYS: 'Thời hạn rà soát dữ liệu quan trọng (ngày)',
-  DISCLOSURE_DAYS_LIMIT: 'Thời hạn công bố thông tin trái phiếu (ngày)',
-  MIN_EQUITY_BILLION_VND: 'Vốn chủ sở hữu tối thiểu (tỷ VNĐ)',
-  LATE_PAYMENT_PENALTY_RATE_PERMILLE: 'Lãi chậm nộp thuế (‰/ngày)',
-  INSPECTION_STATUTE_OF_LIMITATIONS_YEARS: 'Thời hiệu thanh tra thuế (năm)',
-}
-
-function stripAnsi(s: string): string {
-  return s
-    .replace(/\u001b\[[0-9;]*m/g, '')
-    .replace(/\x1b\[[0-9;]*m/g, '')
-    .replace(/\[(?:\d{1,3}(?:;\d{1,3})*)?m/g, '')
-}
-
-function ruleTitle(name: string): string {
-  if (RULE_LABELS[name]) return RULE_LABELS[name]
-  // heuristic: vn_data_protection_nd356 → đọc được hơn
-  return name
-    .replace(/^vn_/, '')
-    .replace(/_/g, ' ')
-    .replace(/\bnd(\d+)/i, 'NĐ $1')
-    .replace(/\btt(\d+)/i, 'TT $1')
-}
-
-function splitViolationPoints(detail: string): string[] {
-  const clean = stripAnsi(detail)
-  return clean
-    .split(/\n\n+|(?=Căn cứ )/g)
-    .map((s) => s.replace(/\s+/g, ' ').trim())
-    .filter(Boolean)
-}
-
-function ViolationCards({ violations }: { violations: ForensicsViolation[] }) {
-  const points: { title: string; body: string; ref: string }[] = []
-  for (const v of violations) {
-    const parts = splitViolationPoints(v.violation_detail)
-    const title = ruleTitle(v.rule_name)
-    for (const p of parts) {
-      points.push({
-        title,
-        body: p,
-        ref: v.legal_reference || '',
-      })
-    }
-  }
-
-  if (points.length === 0) return null
-
+function ViolationCards({ violations }: { violations: Violation[] }) {
+  if (violations.length === 0) return null
   return (
     <div>
       <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-        Đã phát hiện {points.length} vấn đề cần xử lý
+        {violations.length} quy tắc bị vi phạm
       </p>
       <ul className="space-y-3">
-        {points.map((p, i) => (
+        {violations.map((v, i) => (
           <motion.li
-            key={`${p.title}-${i}`}
+            key={v.rule}
             initial={{ opacity: 0, x: -10 }}
             animate={{ opacity: 1, x: 0 }}
             transition={{ delay: 0.06 + i * 0.05 }}
             className="rounded-xl border border-red-500/25 bg-red-950/30 px-4 py-3.5"
           >
-            <p className="text-sm font-semibold text-red-300">
-              Vấn đề {i + 1}: {p.title}
+            <p className="text-sm font-semibold text-red-300">{v.title}</p>
+            <p className="mt-2 text-sm leading-relaxed text-slate-300">{v.detail}</p>
+            <p className="mt-2 text-xs text-slate-500">
+              Căn cứ: {v.legal_reference} <span className="font-mono text-slate-600">· {v.rule}</span>
             </p>
-            <p className="mt-2 text-sm leading-relaxed text-slate-300">{p.body}</p>
-            {p.ref && (
-              <p className="mt-2 text-xs text-slate-500">Căn cứ: {p.ref}</p>
-            )}
           </motion.li>
         ))}
       </ul>
@@ -127,29 +75,19 @@ function ViolationCards({ violations }: { violations: ForensicsViolation[] }) {
   )
 }
 
-function ThresholdHuman({ data }: { data: Record<string, unknown> }) {
-  const entries = Object.entries(data)
-  if (!entries.length) return null
+function MissingFacts({ facts }: { facts: MissingFact[] }) {
+  if (facts.length === 0) return null
   return (
-    <div className="surface-glass rounded-xl p-4">
-      <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-        Ngưỡng pháp lý đang áp dụng
+    <div className="rounded-xl border border-amber-400/20 bg-amber-950/20 px-4 py-3.5">
+      <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-amber-300/80">
+        Cần bổ sung để kết luận
       </p>
-      <ul className="space-y-2">
-        {entries.map(([k, v]) => (
-          <li
-            key={k}
-            className="flex flex-wrap items-baseline justify-between gap-2 border-b border-white/5 pb-2 text-sm last:border-0 last:pb-0"
-          >
-            <span className="text-slate-400">
-              {THRESHOLD_LABELS[k] || k}
-            </span>
-            <span className="font-mono text-teal-300/90">
-              {typeof v === 'number' ? v.toLocaleString('vi-VN') : String(v)}
-            </span>
-          </li>
+      <ul className="list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-slate-300">
+        {facts.map((f) => (
+          <li key={f.fact}>{f.question}</li>
         ))}
       </ul>
+      <p className="mt-2 text-xs text-slate-500">Thêm các thông tin này vào mô tả rồi kiểm tra lại.</p>
     </div>
   )
 }
@@ -157,7 +95,7 @@ function ThresholdHuman({ data }: { data: Record<string, unknown> }) {
 export default function ForensicsPage() {
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
-  const [result, setResult] = useState<ForensicsVerifyResponse | null>(null)
+  const [result, setResult] = useState<AuditResult | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const runVerify = async () => {
@@ -178,8 +116,6 @@ export default function ForensicsPage() {
     }
   }
 
-  const isSat = result?.z3_status === 'SAT'
-  const isUnsat = result?.z3_status === 'UNSAT'
 
   return (
     <div className="relative mx-auto max-w-5xl px-6 py-10 md:px-10 md:py-14">
@@ -200,17 +136,9 @@ export default function ForensicsPage() {
           </span>
         </h1>
         <p className="mt-4 max-w-2xl text-base leading-relaxed text-slate-400">
-          Mô tả hoạt động bằng tiếng Việt. TrustAgent hiểu ngữ nghĩa → tra ngưỡng luật →
-          Z3 chứng minh tuân thủ (SAT) hoặc vi phạm (UNSAT).
+          Mô tả hoạt động bằng tiếng Việt. TrustAgent trích dữ kiện, đối chiếu với các quy tắc có
+          căn cứ trong văn bản luật, rồi dùng Z3 kết luận: vi phạm, tuân thủ, hoặc còn thiếu dữ kiện.
         </p>
-
-        <div className="mt-4 flex items-start gap-2 rounded-xl border border-sky-400/15 bg-sky-500/5 px-3.5 py-3 text-xs leading-relaxed text-slate-400">
-          <Database className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
-          <span>
-            Sắp tới Forensics sẽ tự quét cơ sở dữ liệu doanh nghiệp — hiện tại đang mô phỏng
-            bằng mô tả + ngữ cảnh trong ô nhập liệu bên dưới.
-          </span>
-        </div>
 
         <div className="mt-5 flex flex-wrap gap-4 text-xs text-slate-500">
           {[
@@ -298,89 +226,57 @@ export default function ForensicsPage() {
           </motion.div>
         )}
 
-        {result && (
-          <motion.div
-            key="res"
-            initial={{ opacity: 0, y: 20, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-            className="mt-6 space-y-4"
-          >
-            <div
-              className={`surface-glass relative overflow-hidden rounded-2xl p-6 ${
-                isSat
-                  ? 'ring-1 ring-emerald-400/25 shadow-[0_0_40px_rgba(16,185,129,0.12)]'
-                  : isUnsat
-                    ? 'ring-1 ring-red-400/25 shadow-[0_0_40px_rgba(239,68,68,0.12)]'
-                    : ''
-              }`}
+        {result && (() => {
+          const tone = STATUS_TONE[result.status]
+          const Icon = STATUS_ICON[result.status]
+          return (
+            <motion.div
+              key="res"
+              initial={{ opacity: 0, y: 20, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+              className="mt-6 space-y-4"
             >
-              <div
-                className={`absolute -right-8 -top-8 h-40 w-40 rounded-full blur-3xl ${
-                  isSat ? 'bg-emerald-500/20' : isUnsat ? 'bg-red-500/20' : 'bg-amber-500/15'
-                }`}
-              />
+              <div className={`surface-glass relative overflow-hidden rounded-2xl p-6 ${tone.ring}`}>
+                <div className={`absolute -right-8 -top-8 h-40 w-40 rounded-full blur-3xl ${tone.glow}`} />
 
-              <div className="relative flex flex-wrap items-center gap-4">
-                {result.is_compliant ? (
-                  <CheckCircle2 className="h-10 w-10 text-emerald-400" />
-                ) : (
-                  <XCircle className="h-10 w-10 text-red-400" />
-                )}
-                <div>
-                  <p
-                    className={`font-display text-2xl font-bold tracking-tight ${
-                      isSat
-                        ? 'text-emerald-400'
-                        : isUnsat
-                          ? 'text-red-400'
-                          : 'text-amber-400'
-                    }`}
-                  >
-                    {isSat
-                      ? 'SAT — Tuân thủ pháp luật'
-                      : isUnsat
-                        ? 'UNSAT — Vi phạm pháp luật'
-                        : 'Chưa đủ thông tin để kết luận'}
-                  </p>
-                  <p className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-500">
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="h-3 w-3" />
-                      {result.duration_ms.toFixed(0)} ms
-                    </span>
-                    <span className="font-mono">#{result.audit_id.slice(0, 8)}</span>
-                  </p>
+                <div className="relative flex flex-wrap items-center gap-4">
+                  <Icon className={`h-10 w-10 ${tone.text}`} />
+                  <div>
+                    <p className={`font-display text-2xl font-bold tracking-tight ${tone.text}`}>
+                      {STATUS_LABELS[result.status]}
+                    </p>
+                    <p className="mt-1 text-sm text-slate-400">{scenarioLabel(result.scenario)}</p>
+                    <p className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-500">
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="h-3 w-3" />
+                        {result.duration_ms.toFixed(0)} ms
+                      </span>
+                      <span title="Tỷ lệ dữ kiện cần cho các quy tắc đã có trong mô tả; khi trích bằng LLM, lấy mức thấp hơn giữa tỷ lệ này và độ tin cậy LLM tự báo">
+                        Độ tin cậy {Math.round(result.confidence * 100)}%
+                      </span>
+                      <span>{result.extraction_mode === 'llm' ? 'Trích bằng LLM' : 'Trích bằng từ khóa'}</span>
+                      <span className="font-mono">#{result.audit_id.slice(0, 8)}</span>
+                    </p>
+                  </div>
                 </div>
-                <span
-                  className={`ml-auto rounded-lg px-3 py-1.5 text-xs font-bold tracking-wider ${
-                    result.is_compliant
-                      ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/30'
-                      : 'bg-red-500/15 text-red-300 ring-1 ring-red-400/30'
-                  }`}
-                >
-                  {result.is_compliant ? 'CHO PHÉP' : 'CHẶN NGAY'}
-                </span>
+
+                <div className="relative mt-5 rounded-xl border border-white/5 bg-ink-950/50 p-4">
+                  <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+                    Báo cáo kiểm chứng
+                  </p>
+                  <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-slate-300">
+                    {result.explanation}
+                  </pre>
+                </div>
               </div>
 
-              <div className="relative mt-5 rounded-xl border border-white/5 bg-ink-950/50 p-4">
-                <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-                  Báo cáo kiểm chứng
-                </p>
-                <pre
-                  className={`whitespace-pre-wrap font-sans text-sm leading-relaxed ${
-                    isSat ? 'text-emerald-100/90' : isUnsat ? 'text-red-100/90' : 'text-slate-300'
-                  }`}
-                >
-                  {stripAnsi(result.explanation)}
-                </pre>
-              </div>
-            </div>
-
-            <ViolationCards violations={result.violations} />
-            <ThresholdHuman data={result.legal_thresholds} />
-          </motion.div>
-        )}
+              <ViolationCards violations={result.violations} />
+              <MissingFacts facts={result.missing_facts} />
+            </motion.div>
+          )
+        })()}
       </AnimatePresence>
     </div>
   )
