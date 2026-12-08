@@ -12,14 +12,15 @@ TrustAgent đang ở giai đoạn thử nghiệm với một vài doanh nghiệp
 
 - Mỗi khách hàng (tenant) có một hoặc nhiều API key, khai trong `TRUSTAGENT_API_KEYS` dạng `tenant:key`. Key được so bằng `hmac.compare_digest`.
 - Khi `APP_ENV=production`, ứng dụng không khởi động nếu chưa có key. Ở máy cá nhân, muốn chạy không key phải bật rõ `ALLOW_INSECURE_DEV=true`, và cờ này bị từ chối trong production.
-- Mọi route đều cần key, trừ `/health`. Ở production, `/docs` và `/openapi.json` trả 404.
+- Ở production, mọi route đều cần key, trừ `/health`; `/docs` và `/openapi.json` trả 404. Khi `APP_ENV=development`, hai trang tài liệu này mở không cần key.
+- Key sai không bị giới hạn số lần thử, nên key phải dài và ngẫu nhiên (lệnh tạo key ở cuối tài liệu cho 43 ký tự).
 - Mỗi bản ghi audit lưu tenant. Truy vấn danh sách và truy vấn theo id đều lọc theo tenant của key, nên tenant này đọc id của tenant khác sẽ nhận 404.
 
 ### Dữ liệu người dùng nhập
 
-- Trước khi lưu, ghi log hay gửi cho mô hình ngôn ngữ, đoạn mô tả đi qua `redact_pii()`. Hàm này thay email, số tài khoản ngân hàng (đứng sau "STK" hoặc "số tài khoản"), số CMND, số CCCD và số điện thoại di động bằng `[EMAIL]`, `[ACCOUNT]`, `[ID]`, `[PHONE]`.
-- Log mức INFO trở lên không chứa nội dung người dùng nhập.
-- Lỗi không lường trước trả về 500 với một câu chung và `request_id`; traceback chỉ nằm trong log máy chủ.
+- Trước khi lưu, ghi log hay gửi cho mô hình ngôn ngữ, đoạn mô tả đi qua `redact_pii()`. Hàm này thay email, số tài khoản ngân hàng (dãy số đứng sau "STK", "TK" hoặc "tài khoản"), số CMND (sau chữ "CMND"), số CCCD 12 chữ số, số điện thoại di động và cố định bằng `[EMAIL]`, `[ACCOUNT]`, `[ID]`, `[PHONE]`. Dãy số theo sau là đơn vị tiền hoặc dấu % được giữ nguyên, vì đó là số tiền mà quy tắc pháp lý cần.
+- Log mức INFO không chứa nội dung người dùng nhập.
+- Lỗi không lường trước trả về 500 với một câu chung và `request_id`. Traceback chỉ nằm trong log máy chủ ở mức ERROR, và thông điệp lỗi trong đó có thể chứa một phần văn bản đã ẩn thông tin.
 
 ### Giới hạn
 
@@ -32,22 +33,23 @@ TrustAgent đang ở giai đoạn thử nghiệm với một vài doanh nghiệp
 | Gọi Gemini | 20 giây | `LLM_TIMEOUT_S` |
 | Bộ giải Z3 | 5 giây | `Z3_TIMEOUT_MS` |
 
-Vượt giới hạn thì nhận 413, 429 (kèm `Retry-After`) hoặc 504.
+Vượt giới hạn thì nhận 413, 429 (kèm `Retry-After`) hoặc 504. Việc gọi Z3 và Gemini chạy trong luồng riêng, nên một lần kiểm tra chậm không chặn các request khác. Z3 không an toàn khi nhiều luồng dùng cùng lúc, vì vậy mỗi tiến trình chỉ chạy một lần giải Z3 tại một thời điểm.
 
-Luồng tải chứng từ cũ chỉ bật khi `ENABLE_LEGACY_DOCUMENT_FLOW=true`. Nó chỉ nhận file `.xml` có MIME XML, lưu dưới tên do máy chủ sinh trong thư mục tạm và xóa thư mục đó sau khi xử lý xong. Tên file người dùng gửi không bao giờ thành đường dẫn lưu.
+Luồng tải chứng từ cũ chỉ bật khi `ENABLE_LEGACY_DOCUMENT_FLOW=true`. Nó chỉ nhận file `.xml` có MIME `application/xml` hoặc `text/xml`, lưu dưới tên do máy chủ sinh trong thư mục tạm và xóa thư mục đó sau khi xử lý xong. Tên file người dùng gửi không bao giờ thành đường dẫn lưu.
 
 ### Giao diện web
 
 - Trình duyệt không giữ API key. Trình duyệt gọi `/api/v1/...` của chính máy chủ Next.js; route handler phía server thêm key từ `BACKEND_API_KEY` rồi chuyển tiếp. Route này chỉ cho qua ba đường dẫn mà giao diện dùng: tạo một lần kiểm tra, xem danh sách audit, xem một bản ghi.
 - Cả trang web nằm sau basic auth (`BASIC_AUTH_USER`, `BASIC_AUTH_PASSWORD`). Khi chạy `next start` mà thiếu hai biến này, trang trả 503 thay vì mở cửa.
-- `scripts/verify.py` build giao diện với key giả rồi tìm key đó trong mọi file trình duyệt tải về; tìm thấy là bước kiểm tra thất bại.
+- Trình duyệt tự gửi thông tin basic auth kể cả khi một trang web khác gửi form tới TrustAgent. Vì vậy route chuyển tiếp chỉ nhận request ghi có `Content-Type: application/json`, và từ chối request có `Sec-Fetch-Site` khác `same-origin` hoặc có `Origin` của tên miền khác.
+- Không trang nào được lưu ở cache dùng chung: trang web và mọi phản hồi API đều có `Cache-Control: no-store`.
+- `scripts/verify.py` build giao diện với key giả rồi tìm key đó trong mọi file trình duyệt tải về; tìm thấy là bước kiểm tra thất bại. Sau đó nó chạy giao diện thật và thử basic auth, các trường hợp chặn ở trên và route ngoài danh sách.
 
 ### Header, CORS, triển khai
 
-- API và giao diện đều gửi `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`.
+- API và giao diện đều gửi `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`. API gửi thêm `Content-Security-Policy: default-src 'none'` (trừ trang tài liệu ở môi trường phát triển). Giao diện chưa có Content-Security-Policy.
 - CORS tắt nếu `CORS_ORIGINS` để trống. Giao diện đi kèm gọi API từ phía server nên không cần CORS.
 - Docker: container chạy bằng user không phải root, mật khẩu Postgres lấy từ `.env`, cổng 5432 không mở ra ngoài, các cổng còn lại chỉ gắn vào 127.0.0.1.
-- CI chạy `pip-audit` cho thư viện Python và `npm audit --omit=dev` cho giao diện.
 
 ## Threat model cho pilot
 
@@ -55,11 +57,12 @@ Pilot dành cho vài doanh nghiệp nhỏ, mỗi nơi vài người dùng, dữ 
 
 Mô hình này chặn được:
 
-- người ngoài gọi API không có key hoặc đoán key;
+- người ngoài gọi API không có key;
 - khách hàng này đọc audit của khách hàng khác qua API;
 - API key lọt vào trình duyệt hoặc mã nguồn trang web;
 - thông tin định danh phổ biến (email, số điện thoại, CCCD, CMND, số tài khoản) bị lưu nguyên văn hoặc gửi nguyên văn cho Gemini;
 - request quá lớn, gọi dồn dập từ một key, hoặc một lần kiểm tra chạy mãi;
+- trang web lạ lợi dụng phiên basic auth của người dùng để ghi vào audit;
 - lộ chi tiết nội bộ qua thông báo lỗi hay trang tài liệu API.
 
 Mô hình này chưa chặn được, và người dùng pilot cần biết trước:
@@ -69,7 +72,7 @@ Mô hình này chưa chặn được, và người dùng pilot cần biết trư
 - **Ẩn thông tin chỉ dựa vào mẫu regex.** Tên người, địa chỉ, tên công ty và số định danh viết theo kiểu lạ vẫn có thể lọt qua.
 - **Gemini là bên thứ ba.** Khi đặt `GEMINI_API_KEY` và bật `TRUSTAGENT_LLM_EXTRACTION=true`, văn bản đã ẩn thông tin được gửi tới Google. Mặc định cờ này tắt.
 - **Rate limit nằm trong bộ nhớ của từng tiến trình.** Chạy N worker thì giới hạn thực tế là N lần con số cấu hình, và bộ đếm về 0 khi khởi động lại.
-- **Hết thời gian không dừng hẳn công việc.** Khi một lần kiểm tra quá 30 giây, người dùng nhận 504 ngay, nhưng luồng gọi Gemini hoặc Z3 vẫn chạy nốt cho tới khi xong hoặc chạm giới hạn riêng của nó.
+- **Hết thời gian không dừng hẳn công việc.** Khi một lần kiểm tra quá 30 giây, người dùng nhận 504 ngay và không có bản ghi audit, nhưng luồng gọi Gemini hoặc Z3 vẫn chạy nốt cho tới khi xong hoặc chạm giới hạn riêng của nó. Các lần giải Z3 xếp hàng chờ nhau trong một tiến trình.
 - **SQLite trên gói free của Render mất dữ liệu** mỗi lần deploy lại hoặc khởi động lại. Audit trên bản demo không phải nơi lưu trữ lâu dài.
 - **Tách tenant ở tầng ứng dụng.** Mọi tenant dùng chung một cơ sở dữ liệu; một lỗi trong mã truy vấn có thể làm lộ dữ liệu chéo. `tests/test_security.py` kiểm tra điều này cho các route đọc audit.
 - **Không ghi lại ai đã đọc audit.** Đổi key phải sửa biến môi trường rồi khởi động lại.
