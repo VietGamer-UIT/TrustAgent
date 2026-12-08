@@ -189,11 +189,11 @@ function AuditCard({ item, index }: { item: ForensicsAuditRecord; index: number 
               <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-400" />
               <div>
                 <span className="font-semibold text-red-300">
-                  {String(v.rule_name ?? v.rule_description ?? 'Vi phạm')}
+                  {v.rule_name ?? v.rule_description ?? 'Vi phạm'}
                 </span>
                 {v.legal_reference && (
                   <span className="ml-1 text-red-400/70">
-                    · {String(v.legal_reference).replace(/Nghị định|Thông tư/g, 'NĐ/TT')}
+                    · {v.legal_reference.replace(/Nghị định|Thông tư/g, 'NĐ/TT')}
                   </span>
                 )}
               </div>
