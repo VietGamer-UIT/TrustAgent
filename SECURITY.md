@@ -10,9 +10,8 @@ This document outlines the security policies for the TrustAgent repository, ensu
 
 ## 2. Data Separation and Protection
 
-- **Production Database:** The production ChromaDB (`Backend/rag/chroma_db`) is the core knowledge base of TrustAgent. It should be backed up regularly but is excluded from version control to prevent data bloat and unintentional leakage of proprietary data.
-- **External Datasets:** TrustAgent acts as an engine. External datasets (such as those from UIT DSC) are strictly classified as disposable input and are forbidden from being tracked in this repository.
-- **Contest Artifact Exclusions:** To comply with competition rules, all historical contest artifacts (including datasets, embeddings, predictions, submissions, and caches) are explicitly banned from this repository.
+- **Databases:** SQLite files and any local vector store are excluded from version control.
+- **External datasets:** third-party datasets are never committed to this repository.
 
 ## 3. Generated Artifact Handling
 

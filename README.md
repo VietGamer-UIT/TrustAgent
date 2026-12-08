@@ -1,97 +1,64 @@
 # TrustAgent
 
-**TrustAgent** is a Neuro-Symbolic platform designed to combine Large Language Models (LLMs) and deterministic solvers (like the Z3 Theorem Prover) for document auditing, legal verification, and advanced decision-making pipelines.
+TrustAgent checks a short Vietnamese description of a business activity against a small set of Vietnamese legal rules and says whether it breaks one of them. A parser pulls the facts out of the text, and the Z3 solver decides. The language model, when it is switched on, only extracts facts; it never gives the verdict.
 
-*Author: Đoàn Hoàng Việt*
+Author: Đoàn Hoàng Việt
 
----
+## What it covers
 
-## 📖 Project Overview
+Six rules, each tied to a legal text stored in `Backend/forensics/rag/legal_data/`:
 
-TrustAgent was originally built to automate and verify complex document reasoning (e.g., contracts, tax invoices) in the Vietnamese legal context. It uses a **RAG (Retrieval-Augmented Generation)** architecture integrated with autonomous agents and formal verification methods to ensure accuracy and compliance.
+- personal data protection (biometric data, encryption, access control)
+- cross-border data transfer filing deadline
+- corporate bond issuance (audited financial statements, disclosure)
+- tax administration (late payment)
+- tax registration deadlines
+- contract penalty cap of 8% under Article 301 of the 2005 Commercial Law
 
-### Main Capabilities (CURRENT)
-- **Document & Legal Auditing:** Uses specialized agents to parse and analyze documents against legal frameworks.
-- **Forensics Gatekeeper:** A dedicated Z3-powered engine that formally verifies logic extracted by LLMs, ensuring constraints (like tax logic or contractual conditions) are mathematically sound.
-- **Legal Retrieval (RAG):** Retrieves relevant legal clauses to ground LLM responses in actual law.
+Anything outside these scenarios comes back as unknown. The result is decision support for an accountant or lawyer, not legal advice.
 
-### Extended Capabilities (HISTORICAL / REUSABLE ENGINEERING)
-TrustAgent's retrieval stack was extended through prior engineering work with an advanced **LegalIR (Information Retrieval)** pipeline. The **reusable engineering components** have been retained in `pipelines/`. These include:
-- Dense and BM25 lexical retrieval union.
-- Multi-chunk document scoring aggregation.
-- Cross-encoder reranking (e.g., using PEFT/LoRA).
-- Candidate generation and rank fusion frameworks.
-- Advanced evaluation utilities for retrieval performance.
+## Run it locally
 
----
+Python 3.11 and Node 20.
 
-## 🏗️ Architecture
-
-A complete conceptual breakdown is available in [ARCHITECTURE.md](ARCHITECTURE.md).
-
-```plaintext
-TrustAgent/
-├── Frontend/          # Next.js — Workspace, Forensics, Audit Trail, Legal UI
-├── Backend/           # FastAPI + LangGraph
-│   ├── core/          # Document audit pipeline
-│   ├── agents/        # Document / Tax / Legal agents
-│   ├── forensics/     # Module Forensics (Z3 legal gatekeeper)
-│   ├── z3_engine/     # Z3 for contract/invoice flow
-│   ├── rag/           # Legal RAG (ChromaDB)
-│   ├── data_pipeline/ # Data collection & caching
-│   └── scripts/       # Reusable evaluation and inference utilities
-└── docker-compose.yml
+```bash
+python -m venv .venv
+.venv/bin/pip install -r requirements.txt -r requirements-dev.txt   # Windows: .venv\Scripts\pip
+cp .env.example .env
+cd Backend && ../.venv/bin/uvicorn main:app --reload --port 8000
 ```
 
-### High-Level Flow (CURRENT)
-1. **User Query** → TrustAgent API
-2. **Query Processing** → Analyzes intent and extracts constraints.
-3. **Retrieval Layer** → Fetches relevant legal context from the production ChromaDB.
-4. **Agent Analysis** → Synthesizes the retrieved data.
-5. **Forensics Verification** → Z3 Theorem Prover validates the mathematical/logical claims.
-6. **Decision Layer** → Final answer is returned to the user.
+```bash
+cd Frontend
+npm ci
+npm run dev   # http://localhost:3000, forwards /api/v1/* to BACKEND_URL
+```
 
----
+Or the whole stack with Docker (set `POSTGRES_PASSWORD` in `.env` first):
 
-## 🚀 Local Development
-
-### Prerequisites
-- Docker & Docker Compose
-- Python 3.12+
-- Node.js 20+
-
-### Quick Start (Docker)
 ```bash
 docker compose up --build
 ```
 
-### Quick Start (Local)
-**Backend:**
-```bash
-cd Backend
-pip install -r requirements.txt
-uvicorn main:app --reload --port 8000
-```
-*Note: Configuration is loaded from `.env`. Ensure `GOOGLE_API_KEY` is set for LLM usage. If missing, the Forensics module will fallback to a MockParser.*
+## Check the repo
 
-**Frontend:**
 ```bash
-cd Frontend
-npm install
-npm run dev
+python scripts/verify.py
 ```
 
----
+It runs ruff, pytest, a clean-venv smoke test of the API, `pip check`, a scan of tracked files for secrets and conflict markers, and the frontend build. Steps whose tool is missing are reported as SKIPPED.
 
-## 🔐 Security & Data Separation
+## Layout
 
-**Production vs. Experimental Data:**
-TrustAgent strictly separates production data from experimental or historical contest artifacts.
-- The production database resides in `Backend/rag/chroma_db`.
-- **NO** third-party datasets (including historical test/train/public/private data) are distributed, stored, or reconstructed in this repository.
+```text
+Backend/
+  main.py            app entry point (uvicorn main:app)
+  api/               FastAPI routes and request/response schemas
+  forensics/         parser, legal thresholds, Z3 rules, audit log storage
+  legacy/            old invoice upload flow, mounted only if ENABLE_LEGACY_DOCUMENT_FLOW=true
+Frontend/            Next.js UI: compliance check and audit log
+scripts/             verify.py, probe_api.py
+tests/
+```
 
-For more details on our strict data isolation and artifact policy, see [SECURITY.md](SECURITY.md).
-
----
-
-*TrustAgent — Engineered for precision, verified by logic.*
+More detail in [ARCHITECTURE.md](ARCHITECTURE.md). Security notes in [SECURITY.md](SECURITY.md).
