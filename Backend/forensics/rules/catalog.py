@@ -328,9 +328,10 @@ _TAX_REGISTER = ScenarioRules(
                 "khấu trừ, nộp thay toàn bộ."
             ),
         ),
-        # Only taxpayers registering directly with the tax office (khoản 3 Điều 6). One-stop registrants
-        # (khoản 2) follow the business-registration deadline, which is not in legal_data; the parser leaves
-        # the trigger empty, and the engine asks, when the text does not say which mechanism applies.
+        # Only taxpayers registering directly with the tax office (khoản 3 Điều 6). The parser leaves the
+        # trigger empty, and the engine asks, when the text does not say which mechanism applies.
+        # TODO(legal-review): one-stop registrants (khoản 2) follow the business-registration deadline, which
+        # is not in legal_data, so they get no deadline check.
         Check(
             id="TAXREG-FIRST-DEADLINE",
             scenario=_TR,
