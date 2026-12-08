@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 
+from sqlalchemy import inspect
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from forensics.database.models import Base
@@ -27,6 +28,13 @@ class Database:
     async def create_tables(self) -> None:
         async with self.engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            columns = await conn.run_sync(lambda c: {col["name"] for col in inspect(c).get_columns("audit_logs")})
+        if "tenant_id" not in columns:
+            # An audit_logs table from before tenant isolation: its rows have no owner and unredacted input.
+            raise RuntimeError(
+                "audit_logs has no tenant_id column (created by an older version). "
+                "Delete the old database (or `docker compose down -v`) and start again."
+            )
 
     async def session(self) -> AsyncGenerator[AsyncSession, None]:
         async with self._sessions() as session:

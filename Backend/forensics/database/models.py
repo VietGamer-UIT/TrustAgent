@@ -48,7 +48,8 @@ class AuditLog(Base):
     Columns:
         id              UUID primary key (unique audit trail ID)
         created_at      Thời điểm kiểm tra (UTC)
-        user_input      Câu nhập của người dùng (bằng chứng gốc)
+        tenant_id       Tenant that made the check (from its API key)
+        user_input      Input after redact_pii (CCCD, phone, email, bank account removed)
         scenario_type   vn_payment | kr_tax_refund | unknown
         legal_thresholds JSON: ngưỡng pháp lý từ RAG
         z3_status       SAT | UNSAT | UNKNOWN
@@ -59,6 +60,9 @@ class AuditLog(Base):
     """
 
     __tablename__ = "audit_logs"
+
+    # Owner of the record. Every read is filtered by it, so a tenant only ever sees its own checks.
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
 
     # Primary key — UUID string (tương thích cả SQLite và PostgreSQL)
     id: Mapped[str] = mapped_column(
@@ -79,7 +83,7 @@ class AuditLog(Base):
     user_input: Mapped[str] = mapped_column(
         Text,
         nullable=False,
-        comment="Câu nhập gốc của người dùng — bất biến",
+        comment="Input after redact_pii",
     )
 
     # ── Parse result ───────────────────────────────────────────────────────
