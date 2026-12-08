@@ -1,7 +1,7 @@
 """Write docs/API.md from the app's OpenAPI schema, so the reference cannot drift from the code.
 
 Usage: python scripts/gen_api_docs.py [--check]
-  --check  exit 1 if docs/API.md differs from what the code generates (used by the tests).
+  --check  exit 1 if docs/API.md differs from what the code generates.
 """
 
 from __future__ import annotations
@@ -99,11 +99,11 @@ def render() -> str:
         f"Version {full['info']['version']}. Every route except `/health` needs the `X-API-Key` header; "
         'errors return `{"detail": ...}` in Vietnamese.',
         "",
-        "Errors returned before a route runs (not listed per endpoint):",
+        "Errors common to every endpoint (not listed per endpoint):",
         "",
         "- 401: missing or wrong `X-API-Key`",
         "- 413: body larger than `MAX_REQUEST_BYTES` (uploads: `UPLOAD_MAX_BYTES`)",
-        "- 429: more than `RATE_LIMIT_PER_MINUTE` requests for one key, with `Retry-After`",
+        "- 429: more than `RATE_LIMIT_PER_MINUTE` requests from one tenant in a minute, with `Retry-After`",
         "- 504: a check ran past `REQUEST_TIMEOUT_S`",
         "- 500: unexpected error; the body carries only a generic message and `request_id`",
         "",
