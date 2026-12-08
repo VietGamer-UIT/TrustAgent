@@ -90,7 +90,7 @@ class AuditPipeline:
                 is_compliant=verification.is_compliant,
                 violations=violations,
                 legal_thresholds=thresholds,
-                explanation=explain_result(text, verification.status.value, verification.violations),
+                explanation=explain_result(text, verification.status.value, verification.violations, scenario.value),
                 extraction_mode=parsed.extraction_mode,
             )
         outcome.duration_ms = round((time.perf_counter() - started) * 1000, 2)

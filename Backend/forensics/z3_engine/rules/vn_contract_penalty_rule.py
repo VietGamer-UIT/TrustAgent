@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from z3 import Implies, Int, Solver
+from z3 import Int, Solver
 
 from .base_rule import BusinessRule
 
@@ -45,8 +45,10 @@ class VietnamContractPenaltyRule(BusinessRule):
     ) -> None:
         value = Int("contract_value_vnd")
         penalty = Int("penalty_amount_vnd")
+        # Without a contract value the cap cannot be checked, so the rule fails closed.
+        solver.add(value > 0)
         # Integer form of penalty <= 8% * value, avoids float rounding.
-        solver.add(Implies(value > 0, 100 * penalty <= PENALTY_CAP_PERCENT * value))
+        solver.add(100 * penalty <= PENALTY_CAP_PERCENT * value)
         solver.add(value == int(data.get("contract_value_vnd") or 0))
         solver.add(penalty == int(data.get("penalty_amount_vnd") or 0))
 
@@ -54,6 +56,12 @@ class VietnamContractPenaltyRule(BusinessRule):
         value = int(data.get("contract_value_vnd") or 0)
         penalty = int(data.get("penalty_amount_vnd") or 0)
         cap = value * PENALTY_CAP_PERCENT // 100
+        if value <= 0:
+            return (
+                "Căn cứ Điều 301 Luật Thương mại 2005: mức phạt tối đa tính theo giá trị phần nghĩa vụ "
+                "bị vi phạm, nhưng mô tả không nêu giá trị hợp đồng nên không kiểm tra được mức trần 8%.\n"
+                "  → Hướng khắc phục: bổ sung giá trị hợp đồng (hoặc phần nghĩa vụ bị vi phạm)."
+            )
         return (
             "Căn cứ Điều 301 Luật Thương mại 2005: mức phạt vi phạm không quá 8% giá trị "
             f"phần nghĩa vụ hợp đồng bị vi phạm. Mức phạt {penalty:,} đồng vượt mức tối đa "

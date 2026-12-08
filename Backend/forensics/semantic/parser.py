@@ -32,8 +32,11 @@ from .schemas import (
 
 logger = logging.getLogger(__name__)
 
-_MONEY_RE = re.compile(r"(\d+(?:[.,]\d+)*)\s*(tỷ|tỉ|triệu|nghìn|ngàn|đồng|vnđ|vnd)")
-_UNIT = {"tỷ": 10**9, "tỉ": 10**9, "triệu": 10**6, "nghìn": 10**3, "ngàn": 10**3}
+# A number starts at a boundary and is bounded in size, so absurd inputs are ignored instead of overflowing.
+_MONEY_RE = re.compile(
+    r"(?<![\d.,])(\d{1,15}(?:[.,]\d{1,3}){0,6})(?![\d.,]*\d)\s*(tỷ|tỉ|triệu|nghìn|ngàn|đồng|vnđ|vnd|billion|million)"
+)
+_UNIT = {"tỷ": 10**9, "tỉ": 10**9, "billion": 10**9, "triệu": 10**6, "million": 10**6, "nghìn": 10**3, "ngàn": 10**3}
 
 
 def _to_vnd(number: str, unit: str) -> int:
@@ -203,9 +206,6 @@ class KeywordParser:
     def detect_scenario(self, user_input: str) -> ScenarioType:
         text = user_input.lower()
 
-        if "hợp đồng" in text and "phạt" in text:
-            return ScenarioType.VN_CONTRACT_PENALTY
-
         # Ưu tiên kiểm tra từ khoá đặc trưng nhất trước
         if any(kw in text for kw in self._TAX_REGISTER_KEYWORDS):
             return ScenarioType.VN_TAX_REGISTER
@@ -217,6 +217,9 @@ class KeywordParser:
             return ScenarioType.VN_DATA_LAW
         if any(kw in text for kw in self._DP_KEYWORDS):
             return ScenarioType.VN_DATA_PROTECTION
+        # Generic contract wording is checked last so it never hides a more specific scenario.
+        if "hợp đồng" in text and "phạt" in text:
+            return ScenarioType.VN_CONTRACT_PENALTY
 
         return ScenarioType.UNKNOWN
 
@@ -446,11 +449,8 @@ class KeywordParser:
     def parse_vn_bond(self, user_input: str) -> ParsedVNBond:
         """NghiDinh_200_2026.md — Trái phiếu doanh nghiệp."""
         text = user_input.lower()
-        amount_match = re.search(r"([\d,\.]+)\s*(?:tỷ|triệu|billion|million)", text)
-        amount = 0.0
-        if amount_match:
-            val = float(amount_match.group(1).replace(",", ""))
-            amount = val if "tỷ" in text[amount_match.start() : amount_match.end() + 5] else val / 1000
+        money = _MONEY_RE.search(text)
+        amount = _to_vnd(money.group(1), money.group(2)) / 10**9 if money else 0.0
 
         disc_match = re.search(r"(\d+)\s*ngày\s*(?:sau|công bố|thông báo)", text)
         disc_days = int(disc_match.group(1)) if disc_match else 999
@@ -523,7 +523,7 @@ class KeywordParser:
             t_clean = t.lower().replace(".", "").replace(",", "")
 
             refund_match = re.search(
-                r"(?:hoàn\s+thuế|hoàn|đề\s+nghị\s+hoàn)\s*(?:gtgt\s*)?(\d+)\s*(triệu|tỷ|đ|đồng|vnd)?", t_clean
+                r"(?:hoàn\s+thuế|hoàn|đề\s+nghị\s+hoàn)\s*(?:gtgt\s*)?(\d{1,15})\s*(triệu|tỷ|đ|đồng|vnd)?", t_clean
             )
             if refund_match:
                 val = int(refund_match.group(1))
@@ -534,7 +534,7 @@ class KeywordParser:
                     refund_amount = float(val // 1000000 if val >= 1000000 else val)
 
             debt_match = re.search(
-                r"(?:nợ\s+thuế|nợ|chưa\s+thanh\s+toán|nợ\s+chưa\s+thanh\s+toán)\s*(?:là\s*)?(\d+)\s*(triệu|tỷ|đ|đồng|vnd)?",
+                r"(?:nợ\s+thuế|nợ|chưa\s+thanh\s+toán|nợ\s+chưa\s+thanh\s+toán)\s*(?:là\s*)?(\d{1,15})\s*(triệu|tỷ|đ|đồng|vnd)?",
                 t_clean,
             )
             if debt_match:
@@ -657,14 +657,26 @@ class KeywordParser:
         )
 
     def parse_vn_contract_penalty(self, user_input: str) -> ParsedVNContractPenalty:
-        """LuatThuongMai_2005_Dieu301.md — penalty cap (8%)."""
+        """LuatThuongMai_2005_Dieu301.md — penalty cap (8%).
+
+        Value: the amount right after "trị giá"/"giá trị", else the first amount that is not the penalty.
+        Penalty: the first amount (or percentage of the value) within 60 characters after "phạt".
+        """
         text = user_input.lower()
-        amounts = [(m.start(), _to_vnd(m.group(1), m.group(2))) for m in _MONEY_RE.finditer(text)]
-        phat_pos = text.find("phạt")
-        value = next((a for pos, a in amounts if pos < phat_pos), 0) if phat_pos >= 0 else 0
-        penalty = next((a for pos, a in amounts if pos > phat_pos), 0) if phat_pos >= 0 else 0
-        pct = re.search(r"phạt[^%]{0,40}?(\d+(?:[.,]\d+)?)\s*%", text)
-        if pct and value:
+        amounts = [(m.start(), m.end(), _to_vnd(m.group(1), m.group(2))) for m in _MONEY_RE.finditer(text)]
+        phat = text.find("phạt")
+        penalty_amt = next((a for start, _, a in amounts if phat >= 0 and phat < start <= phat + 60), None)
+
+        value = 0
+        anchor = re.search(r"(?:trị giá|giá trị)", text)
+        if anchor:
+            value = next((a for start, _, a in amounts if anchor.end() <= start <= anchor.end() + 20), 0)
+        if not value:
+            value = next((a for _, _, a in amounts if a != penalty_amt), 0)
+
+        penalty = penalty_amt or 0
+        pct = re.search(r"phạt[^%]{0,40}?(\d{1,3}(?:[.,]\d{1,4})?)\s*%", text) if phat >= 0 else None
+        if pct and value and penalty_amt is None:
             penalty = round(value * float(pct.group(1).replace(",", ".")) / 100)
         return ParsedVNContractPenalty(
             contract_value_vnd=value,
@@ -674,35 +686,36 @@ class KeywordParser:
             raw_input=user_input,
         )
 
-    def explain_result(self, original_request: str, status: str, violations: list) -> str:
-        """Tạo báo cáo Audit Trail bằng tiếng Việt (không dùng ANSI — dành cho UI web)."""
-        text = original_request.lower()
-        is_compliant = status == "SAT"
+    _LAW_BY_SCENARIO = {
+        "vn_bond": ("Nghị định 200/2026/NĐ-CP (Trái phiếu doanh nghiệp)", "Phát hành / giao dịch trái phiếu"),
+        "vn_tax_register": ("Thông tư 90/2026/TT-BTC (Đăng ký thuế)", "Đăng ký / thay đổi mã số thuế"),
+        "vn_tax_mgmt": ("Nghị định 252/2026/NĐ-CP (Quản lý thuế)", "Kê khai / nộp / hoàn thuế"),
+        "vn_data_law": ("Nghị định 165/2025/NĐ-CP (Luật Dữ liệu)", "Xử lý / lưu trữ / chia sẻ dữ liệu quan trọng"),
+        "vn_data_protection": ("Nghị định 356/2025/NĐ-CP (Bảo vệ dữ liệu cá nhân)", "Xử lý dữ liệu cá nhân"),
+        "vn_contract_penalty": ("Điều 301 Luật Thương mại 2005 (Mức phạt vi phạm)", "Điều khoản phạt hợp đồng"),
+    }
 
-        if any(kw in text for kw in self._BOND_KEYWORDS):
-            law_ref = "Nghị định 200/2026/NĐ-CP (Trái phiếu doanh nghiệp)"
-            scenario = "Phát hành / giao dịch trái phiếu doanh nghiệp"
-        elif any(kw in text for kw in self._TAX_REGISTER_KEYWORDS):
-            law_ref = "Thông tư 90/2026/TT-BTC (Đăng ký thuế)"
-            scenario = "Đăng ký / thay đổi mã số thuế"
-        elif any(kw in text for kw in self._TAX_MGMT_KEYWORDS):
-            law_ref = "Nghị định 252/2026/NĐ-CP (Quản lý thuế)"
-            scenario = "Kê khai / nộp / hoàn thuế"
-        elif any(kw in text for kw in self._DATA_LAW_KEYWORDS):
-            law_ref = "Nghị định 165/2025/NĐ-CP (Luật Dữ liệu)"
-            scenario = "Xử lý / lưu trữ / chia sẻ dữ liệu quan trọng"
-        elif any(kw in text for kw in ["lộ", "rò rỉ", "breach", "hack"]):
-            law_ref = "Nghị định 356/2025/NĐ-CP (Bảo vệ dữ liệu cá nhân)"
-            scenario = "Xử lý sự cố vi phạm dữ liệu"
-        elif any(kw in text for kw in ["vân tay", "khuôn mặt", "sinh trắc"]):
-            law_ref = "Nghị định 356/2025/NĐ-CP (Bảo vệ dữ liệu cá nhân)"
-            scenario = "Xử lý dữ liệu sinh trắc học"
-        elif any(kw in text for kw in ["gps", "định vị", "location"]):
-            law_ref = "Nghị định 356/2025/NĐ-CP (Bảo vệ dữ liệu cá nhân)"
-            scenario = "Xử lý dữ liệu định vị"
-        else:
-            law_ref = "Nghị định / Thông tư liên quan (NĐ356, NĐ165, NĐ200, NĐ252, TT90)"
-            scenario = "Hoạt động doanh nghiệp cần kiểm chứng pháp lý"
+    def explain_result(self, original_request: str, status: str, violations: list, scenario: str = "unknown") -> str:
+        """Tạo báo cáo Audit Trail bằng tiếng Việt (không dùng ANSI — dành cho UI web)."""
+        law_ref, scenario_label = self._LAW_BY_SCENARIO.get(
+            scenario, ("Chưa xác định văn bản áp dụng", "Hoạt động doanh nghiệp cần kiểm chứng pháp lý")
+        )
+        is_compliant = status == "SAT"
+        if status not in ("SAT", "UNSAT"):
+            return "\n".join(
+                [
+                    "🛡️ TRUSTAGENT — BÁO CÁO KIỂM CHỨNG",
+                    "",
+                    "1) Thông tin hoạt động",
+                    f"   • Nội dung: {scenario_label}",
+                    f"   • Khung pháp lý: {law_ref}",
+                    "",
+                    "2) Kết quả kiểm chứng (Z3)",
+                    "   • Phán quyết: UNKNOWN — CHƯA KẾT LUẬN ĐƯỢC",
+                    "   • Hành động: cần người có chuyên môn xem xét",
+                ]
+            )
+        scenario = scenario_label
 
         lines: list[str] = [
             "🛡️ TRUSTAGENT — BÁO CÁO KIỂM CHỨNG",
@@ -829,5 +842,5 @@ class SemanticParser:
         return ParseResult(scenario_type=scenario, **{scenario.value: extract(text)})
 
 
-def explain_result(original_request: str, status: str, violations: list) -> str:
-    return _KEYWORD.explain_result(original_request, status, violations)
+def explain_result(original_request: str, status: str, violations: list, scenario: str = "unknown") -> str:
+    return _KEYWORD.explain_result(original_request, status, violations, scenario)
