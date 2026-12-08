@@ -24,17 +24,18 @@ Python 3.11 and Node 20.
 ```bash
 python -m venv .venv
 .venv/bin/pip install -r requirements.txt -r requirements-dev.txt   # Windows: .venv\Scripts\pip
-cp .env.example .env
+cp .env.example .env   # then set ALLOW_INSECURE_DEV=true, or put tenant:key pairs in TRUSTAGENT_API_KEYS
 cd Backend && ../.venv/bin/uvicorn main:app --reload --port 8000
 ```
 
 ```bash
 cd Frontend
 npm ci
-npm run dev   # http://localhost:3000, forwards /api/v1/* to BACKEND_URL
+cp .env.local.example .env.local
+npm run dev   # http://localhost:3000; its server forwards /api/v1/* to BACKEND_URL with BACKEND_API_KEY
 ```
 
-Or the whole stack with Docker (set `POSTGRES_PASSWORD` in `.env` first):
+Or the whole stack with Docker (set `POSTGRES_PASSWORD`, `TRUSTAGENT_API_KEYS`, `FRONTEND_API_KEY` and `BASIC_AUTH_*` in `.env` first):
 
 ```bash
 docker compose up --build
