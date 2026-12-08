@@ -31,7 +31,7 @@ from forensics.facts import (
 )
 from forensics.llm import LLMUnavailable, generate_json
 
-from .money import find_amounts
+from .money import find_amounts, find_counts
 
 logger = logging.getLogger(__name__)
 
@@ -277,18 +277,9 @@ def _int_after(text: str, *patterns: str) -> int | None:
     return None
 
 
-_COUNT_RE = re.compile(
-    r"(?<![\d.,])(\d+(?:[.,]\d{3})*)\s*(triệu|nghìn|ngàn)?\s*"
-    r"(?:chủ thể|người dùng|khách hàng|nhân viên|bệnh nhân|học sinh|người|bản ghi|hồ sơ)"
-)
-
-
 def _count(text: str) -> int | None:
-    m = _COUNT_RE.search(text)
-    if not m:
-        return None
-    n = int(re.sub(r"[.,]", "", m.group(1)))
-    return n * {"triệu": 10**6, "nghìn": 10**3, "ngàn": 10**3}.get(m.group(2) or "", 1)
+    counts = find_counts(text)
+    return counts[0].value if counts else None
 
 
 _BIOMETRIC = ("vân tay", "khuôn mặt", "sinh trắc", "biometric", "fingerprint", "mống mắt", "iris", "giọng nói")
