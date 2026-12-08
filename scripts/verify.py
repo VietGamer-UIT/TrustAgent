@@ -1,0 +1,236 @@
+"""Single entry point for "is the repo shippable?". Exit code 0 only if no step failed.
+
+Usage: python scripts/verify.py [--fast]
+  --fast  skip the clean-venv smoke test, docker and frontend steps (for quick local loops).
+
+A step whose tool is missing prints "SKIPPED: <reason>" in the summary instead of passing silently.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PY = sys.executable
+
+# Keyword-mode golden accuracy may not drop below this (set to the measured value in phase 3).
+GOLDEN_MIN_ACCURACY = None
+
+SECRET_PATTERNS = {
+    "Google API key": re.compile(r"AIza[0-9A-Za-z_\-]{35}"),
+    "AWS access key": re.compile(r"AKIA[0-9A-Z]{16}"),
+    "GitHub token": re.compile(r"gh[pousr]_[0-9A-Za-z]{36}"),
+    "Slack token": re.compile(r"xox[baprs]-[0-9A-Za-z-]{10,}"),
+    "private key": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    "OpenAI-style key": re.compile(r"\bsk-[A-Za-z0-9]{32,}"),
+}
+CONFLICT = re.compile(r"^(<{7}|>{7})( |$)|^={7}$", re.M)
+TRAILING_WS = re.compile(r"[ \t]+$", re.M)
+# Vendored third-party files are pinned by sha256 in skills-lock.json, so we do not rewrite them.
+WHITESPACE_EXEMPT = (".claude/skills/",)
+
+results: list[tuple[str, str]] = []
+
+
+def run(cmd: list[str], cwd: Path = ROOT, env: dict | None = None, timeout: int = 900) -> int:
+    print(f"$ {' '.join(cmd)}", flush=True)
+    return subprocess.run(cmd, cwd=cwd, env=env, timeout=timeout).returncode
+
+
+def record(name: str, outcome: str, note: str = "") -> None:
+    results.append((name, outcome))
+    print(f"--> {name}: {outcome}{(' ' + note) if note else ''}\n", flush=True)
+
+
+def step_ruff() -> None:
+    ok = run([PY, "-m", "ruff", "check", "."]) == 0
+    ok = run([PY, "-m", "ruff", "format", "--check", "."]) == 0 and ok
+    record("ruff", "PASS" if ok else "FAIL")
+
+
+def step_pytest() -> None:
+    record("pytest", "PASS" if run([PY, "-m", "pytest"]) == 0 else "FAIL")
+
+
+def step_golden() -> None:
+    script = ROOT / "scripts" / "eval_golden.py"
+    if not script.exists() or GOLDEN_MIN_ACCURACY is None:
+        record("golden eval", "SKIPPED", "SKIPPED: golden set and threshold not created yet")
+        return
+    code = run([PY, str(script), "--mode", "keyword", "--min-accuracy", str(GOLDEN_MIN_ACCURACY)])
+    record("golden eval", "PASS" if code == 0 else "FAIL")
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _http(method: str, url: str, body: bytes | None = None) -> tuple[int, bytes]:
+    req = urllib.request.Request(url, data=body, method=method, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read()
+
+
+def step_smoke_and_pip_check() -> None:
+    """Install only runtime requirements into a fresh venv, start the app, hit it over HTTP."""
+    uv = shutil.which("uv")
+    with tempfile.TemporaryDirectory(prefix="ta-smoke-", ignore_cleanup_errors=True) as tmp:
+        venv = Path(tmp) / "venv"
+        if uv:
+            created = run([uv, "venv", "--quiet", "--python", "3.11", str(venv)]) == 0
+        else:
+            created = run([PY, "-m", "venv", str(venv)]) == 0
+        vpy = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        if not created or not vpy.exists():
+            record("smoke", "FAIL", "could not create venv")
+            record("pip check", "NOT RUN", "no clean venv")
+            return
+        if uv:
+            installed = run([uv, "pip", "install", "--quiet", "--python", str(vpy), "-r", "requirements.txt"]) == 0
+            check = [uv, "pip", "check", "--python", str(vpy)]
+        else:
+            run([str(vpy), "-m", "pip", "install", "--quiet", "--upgrade", "pip"])
+            installed = run([str(vpy), "-m", "pip", "install", "--quiet", "-r", "requirements.txt"]) == 0
+            check = [str(vpy), "-m", "pip", "check"]
+        if not installed:
+            record("smoke", "FAIL", "pip install failed")
+            record("pip check", "NOT RUN", "install failed")
+            return
+        record("pip check", "PASS" if run(check) == 0 else "FAIL")
+
+        port = _free_port()
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("TRUSTAGENT_", "GEMINI_", "GOOGLE_", "DATABASE_", "APP_ENV"))
+        }
+        env.update(
+            DATABASE_URL=f"sqlite+aiosqlite:///{(Path(tmp) / 'smoke.db').as_posix()}",
+            APP_ENV="development",
+            ALLOW_INSECURE_DEV="true",
+            PYTHONPATH="",
+        )
+        log = open(Path(tmp) / "server.log", "w+", encoding="utf-8")  # noqa: SIM115
+        server = subprocess.Popen(
+            [str(vpy), "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", str(port)],
+            cwd=ROOT / "Backend",
+            env=env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+        base = f"http://127.0.0.1:{port}"
+        try:
+            status = 0
+            for _ in range(60):
+                try:
+                    status, _ = _http("GET", f"{base}/health")
+                    break
+                except OSError:
+                    time.sleep(0.5)
+            body_status, body = _http(
+                "POST",
+                f"{base}/api/v1/forensics/verify",
+                json.dumps({"user_input": "Phát hành trái phiếu 100 tỷ, chưa kiểm toán BCTC"}).encode(),
+            )
+            ok = status == 200 and body_status == 200 and b"z3_status" in body
+            record("smoke", "PASS" if ok else "FAIL", f"health={status} verify={body_status}")
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                server.kill()
+            if results[-1] != ("smoke", "PASS"):
+                log.seek(0)
+                print(log.read()[-3000:])
+            log.close()
+
+
+def step_scan() -> None:
+    files = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout
+    problems: list[str] = []
+    for rel in filter(None, files.decode("utf-8").split("\0")):
+        path = ROOT / rel
+        if not path.is_file():
+            continue
+        data = path.read_bytes()
+        if b"\0" in data[:8000]:
+            continue
+        text = data.decode("utf-8", errors="replace")
+        for name, pattern in SECRET_PATTERNS.items():
+            if pattern.search(text):
+                problems.append(f"{rel}: possible {name}")
+        if CONFLICT.search(text):
+            problems.append(f"{rel}: conflict marker")
+        if not rel.startswith(WHITESPACE_EXEMPT) and TRAILING_WS.search(text):
+            line = text[: TRAILING_WS.search(text).start()].count("\n") + 1
+            problems.append(f"{rel}:{line}: trailing whitespace")
+    for p in problems:
+        print(p)
+    record("scan tracked files", "FAIL" if problems else "PASS", f"{len(problems)} problem(s)")
+
+
+def step_docker() -> None:
+    docker = shutil.which("docker")
+    if not docker:
+        record("docker compose build", "SKIPPED", "SKIPPED: docker not installed")
+        return
+    if subprocess.run([docker, "info"], capture_output=True).returncode != 0:
+        record("docker compose build", "SKIPPED", "SKIPPED: docker daemon not running")
+        return
+    env = {**os.environ, "POSTGRES_PASSWORD": os.environ.get("POSTGRES_PASSWORD", "verify-only")}
+    record("docker compose build", "PASS" if run([docker, "compose", "build"], env=env) == 0 else "FAIL")
+
+
+def step_frontend() -> None:
+    npm = shutil.which("npm")
+    if not npm:
+        record("frontend build", "SKIPPED", "SKIPPED: npm not installed")
+        return
+    fe = ROOT / "Frontend"
+    ok = run([npm, "ci", "--no-audit", "--no-fund"], cwd=fe) == 0 and run([npm, "run", "build"], cwd=fe) == 0
+    record("frontend build", "PASS" if ok else "FAIL")
+
+
+def main() -> int:
+    fast = "--fast" in sys.argv
+    step_ruff()
+    step_pytest()
+    step_golden()
+    if fast:
+        record("smoke", "SKIPPED", "SKIPPED: --fast")
+        record("pip check", "SKIPPED", "SKIPPED: --fast")
+    else:
+        step_smoke_and_pip_check()
+    step_scan()
+    if fast:
+        record("docker compose build", "SKIPPED", "SKIPPED: --fast")
+        record("frontend build", "SKIPPED", "SKIPPED: --fast")
+    else:
+        step_docker()
+        step_frontend()
+
+    print("== verify summary ==")
+    for name, outcome in results:
+        print(f"{outcome:8} {name}")
+    failed = [n for n, o in results if o not in ("PASS", "SKIPPED")]
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
