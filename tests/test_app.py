@@ -49,7 +49,11 @@ def test_audit_key_from_settings_is_enforced(tmp_path, monkeypatch):
     # A key that only lives in .env reaches the app through Settings, never os.environ.
     env_file = tmp_path / ".env"
     env_file.write_text("TRUSTAGENT_API_KEY=supersecret-key-123\n", encoding="utf-8")
-    settings = Settings(_env_file=env_file, database_url=f"sqlite+aiosqlite:///{(tmp_path / 'a.db').as_posix()}")
+    settings = Settings(
+        _env_file=env_file,
+        trustagent_llm_extraction=False,
+        database_url=f"sqlite+aiosqlite:///{(tmp_path / 'a.db').as_posix()}",
+    )
     body = {"description": "Phát hành trái phiếu 100 tỷ, chưa kiểm toán BCTC"}
     with TestClient(create_app(settings)) as c:
         assert c.post("/api/v1/audit", json=body).status_code == 401

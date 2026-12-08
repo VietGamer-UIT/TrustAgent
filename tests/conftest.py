@@ -21,6 +21,7 @@ def make_settings(tmp_path: Path, **overrides) -> Settings:
         "gemini_api_key": "",
         "trustagent_api_key": "",
         "trustagent_llm_extraction": False,
+        "enable_legacy_document_flow": False,
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)
