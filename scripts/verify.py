@@ -26,8 +26,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PY = sys.executable
 
-# Keyword-mode golden accuracy may not drop below this (set to the measured value in phase 3).
-GOLDEN_MIN_ACCURACY = None
+# Keyword-mode golden accuracy may not drop below this: the value measured when the 50-case set was
+# written (47/50; the 3 misses are untuned informal paraphrases). Raise it when accuracy improves.
+GOLDEN_MIN_ACCURACY = 0.94
 
 SECRET_PATTERNS = {
     "Google API key": re.compile(r"AIza[0-9A-Za-z_\-]{35}"),
@@ -67,10 +68,7 @@ def step_pytest() -> None:
 
 def step_golden() -> None:
     script = ROOT / "scripts" / "eval_golden.py"
-    if not script.exists() or GOLDEN_MIN_ACCURACY is None:
-        record("golden eval", "SKIPPED", "SKIPPED: golden set and threshold not created yet")
-        return
-    code = run([PY, str(script), "--mode", "keyword", "--min-accuracy", str(GOLDEN_MIN_ACCURACY)])
+    code = run([PY, str(script), "--mode", "keyword", "--min", str(GOLDEN_MIN_ACCURACY)])
     record("golden eval", "PASS" if code == 0 else "FAIL")
 
 
@@ -168,8 +166,12 @@ def step_smoke_and_pip_check() -> None:
             except OSError as exc:
                 record("smoke", "FAIL", f"request failed: {exc}")
                 return
-            ok = body_status == 200 and b"z3_status" in body and no_key == 401 and docs == 404
-            record("smoke", "PASS" if ok else "FAIL", f"verify={body_status} no-key={no_key} docs={docs}")
+            try:
+                verdict = json.loads(body).get("status")
+            except ValueError:
+                verdict = None
+            ok = body_status == 200 and verdict == "violation" and no_key == 401 and docs == 404
+            record("smoke", "PASS" if ok else "FAIL", f"verify={body_status}/{verdict} no-key={no_key} docs={docs}")
         finally:
             server.terminate()
             try:
