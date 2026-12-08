@@ -31,7 +31,7 @@ TrustAgent đang ở giai đoạn thử nghiệm với một vài doanh nghiệp
 | Số request mỗi tenant | 60 mỗi phút | `RATE_LIMIT_PER_MINUTE` |
 | Thời gian một lần kiểm tra | 30 giây | `REQUEST_TIMEOUT_S` |
 | Gọi Gemini | 20 giây | `LLM_TIMEOUT_S` |
-| Bộ giải Z3 | 5 giây | `Z3_TIMEOUT_MS` |
+| Bộ giải Z3, cho cả một lần đánh giá | 5 giây | `Z3_TIMEOUT_MS` |
 
 Vượt giới hạn thì nhận 413, 429 (kèm `Retry-After`) hoặc 504. Việc gọi Z3, gọi Gemini và đọc hóa đơn XML ở luồng cũ đều chạy trong luồng riêng dưới thời hạn `REQUEST_TIMEOUT_S`, nên một lần kiểm tra chậm không chặn các request khác. Z3 không an toàn khi nhiều luồng dùng cùng lúc, vì vậy mỗi tiến trình chỉ chạy một lần giải Z3 tại một thời điểm.
 
@@ -86,3 +86,4 @@ Kết quả của TrustAgent là thông tin hỗ trợ quyết định cho kế 
 - Tạo key hoặc mật khẩu bằng `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 - Trên Render, đặt các biến bí mật trong dashboard. `render.yaml` chỉ khai tên của chúng.
 - Không commit file cơ sở dữ liệu, thư mục `chroma_db/` hay dữ liệu thật của khách hàng. `scripts/verify.py` quét các file được theo dõi để tìm key, khóa riêng và dấu xung đột merge.
+- GitHub Actions chạy cùng bước quét đó và gitleaks (quét các commit của mỗi push và pull request); một trong hai thấy secret là CI đỏ. `pip-audit` và `npm audit` chỉ báo, không chặn merge.
