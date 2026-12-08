@@ -27,10 +27,10 @@ python .claude/skills/verify-trustagent/control.py call METHOD PATH [--tenant ac
 `--via api` calls the backend with the tenant's `X-API-Key`; `--via ui` calls the Next.js server (pages and `/api/v1/*` proxy) with or without basic auth. Put Vietnamese bodies in a UTF-8 file and pass `--json-file`; inline JSON through a Windows shell can arrive mangled (400). Recipes per feature: [features/README.md](features/README.md).
 
 ## Evidence
-`--save NAME` writes `evidence/NAME.json` in the run dir: method, URL, request headers (key and basic auth shown as `<redacted>`), body, status, response headers and body. A proof drives the real user path (HTTP, never internal functions), records the action and the resulting state, and checks side effects with a second read (for example the stored audit row after a verify). Use invented identifiers only (`0912345678`, `079203001234`), never real ones.
+`--save NAME` writes `evidence/NAME.json` in the run dir: method, URL, request headers (key and basic auth shown as `<redacted>`), body, status, response headers and body. A proof drives the real user path (HTTP, never internal functions), records the action and the resulting state, and checks side effects with a second read (for example the stored audit row after a verify). Use invented identifiers only (`0900000000`, `000000000000`), never real ones.
 
 ## Cleanup
 ```powershell
 python .claude/skills/verify-trustagent/control.py stop
 ```
-Kills only the process trees this run started (pids in `state.json`), deletes the DB and `state.json` (which holds the generated keys), and keeps `evidence/` and the logs. `--run <id>` targets an older run; the default is the newest one that is still running.
+Kills only the process trees this run started (pids in `state.json`), deletes the DB and `state.json` (which holds the generated keys), and keeps `evidence/` and the logs. `--run <id>` targets an older run; the default is the newest run that has not been stopped (a failed launch cleans up after itself).

@@ -39,7 +39,7 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def _spawn(cmd: list[str], cwd: Path, env: dict[str, str], log: Path) -> int:
+def _spawn(cmd: list[str], cwd: Path, env: dict[str, str], log: Path) -> subprocess.Popen:
     flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
     out = log.open("w", encoding="utf-8")
     proc = subprocess.Popen(
@@ -51,7 +51,7 @@ def _spawn(cmd: list[str], cwd: Path, env: dict[str, str], log: Path) -> int:
         creationflags=flags,
         start_new_session=os.name != "nt",
     )
-    return proc.pid
+    return proc
 
 
 def _kill(pid: int) -> None:
@@ -73,9 +73,9 @@ def _http(method: str, url: str, body: bytes | None = None, headers: dict[str, s
         return e.code, dict(e.headers), e.read()
 
 
-def _wait(url: str, seconds: int) -> bool:
+def _wait(url: str, seconds: int, proc: subprocess.Popen) -> bool:
     end = time.monotonic() + seconds
-    while time.monotonic() < end:
+    while time.monotonic() < end and proc.poll() is None:
         try:
             if _http("GET", url)[0] == 200:
                 return True
@@ -99,6 +99,17 @@ def _state(run: str | None) -> tuple[Path, dict]:
     return d, json.loads((d / "state.json").read_text(encoding="utf-8"))
 
 
+def _fail(d: Path, state: dict, what: str, log: Path) -> int:
+    """Stop what this launch started and remove the keys, so no half-started run is left behind."""
+    for pid in state["pids"]:
+        _kill(pid)
+    (d / "state.json").unlink(missing_ok=True)
+    tail = log.read_text(encoding="utf-8", errors="replace").splitlines()[-15:] if log.exists() else []
+    print(f"FAIL {what}; log {log}")
+    print("\n".join(tail))
+    return 1
+
+
 def launch(args: argparse.Namespace) -> int:
     run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2)
     d = RUNS / run_id
@@ -111,15 +122,19 @@ def launch(args: argparse.Namespace) -> int:
         "TRUSTAGENT_API_KEYS": ",".join(f"{t}:{k}" for t, k in keys.items()),
         "DATABASE_URL": f"sqlite+aiosqlite:///{(d / 'audit.db').as_posix()}",
         "TRUSTAGENT_LLM_EXTRACTION": "false",
-        "GEMINI_API_KEY": "",
-        "GOOGLE_API_KEY": "",
+        # The child also reads the root .env; pin what decides auth, routes and limits to the shipped defaults.
+        "ALLOW_INSECURE_DEV": "false",
+        "ENABLE_LEGACY_DOCUMENT_FLOW": "false",
+        "RATE_LIMIT_PER_MINUTE": "60",
+        "MAX_REQUEST_BYTES": "65536",
+        "REQUEST_TIMEOUT_S": "30",
     }
     cmd = [PY, "-m", "uvicorn", "main:app", "--port", str(api_port)]
-    state["pids"].append(_spawn(cmd, ROOT / "Backend", env, d / "api.log"))
+    api = _spawn(cmd, ROOT / "Backend", env, d / "api.log")
+    state["pids"].append(api.pid)
     (d / "state.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
-    if not _wait(f"{state['api']}/health", 60):
-        print(f"FAIL api did not become healthy; see {d / 'api.log'}")
-        return 1
+    if not _wait(f"{state['api']}/health", 60, api):
+        return _fail(d, state, "api did not become healthy", d / "api.log")
     if args.frontend:
         fe = ROOT / "Frontend"
         npm = shutil.which("npm")
@@ -127,9 +142,16 @@ def launch(args: argparse.Namespace) -> int:
             print("SKIPPED: npm not installed, no frontend")
         else:
             if not (fe / ".next" / "BUILD_ID").exists():
-                subprocess.run(
-                    [npm, "run", "build"], cwd=fe, check=True, env={**os.environ, "BACKEND_URL": state["api"]}
-                )
+                with (d / "build.log").open("w", encoding="utf-8") as out:
+                    built = subprocess.run(
+                        [npm, "run", "build"],
+                        cwd=fe,
+                        env={**os.environ, "BACKEND_URL": state["api"]},
+                        stdout=out,
+                        stderr=subprocess.STDOUT,
+                    )
+                if built.returncode != 0:
+                    return _fail(d, state, "frontend build failed", d / "build.log")
             ui_port = _free_port()
             state["ui"] = f"http://127.0.0.1:{ui_port}"
             state["ui_user"], state["ui_password"] = "verify", secrets.token_urlsafe(16)
@@ -140,11 +162,11 @@ def launch(args: argparse.Namespace) -> int:
                 "BASIC_AUTH_USER": state["ui_user"],
                 "BASIC_AUTH_PASSWORD": state["ui_password"],
             }
-            state["pids"].append(_spawn([npm, "start"], fe, fe_env, d / "ui.log"))
+            ui = _spawn([npm, "start"], fe, fe_env, d / "ui.log")
+            state["pids"].append(ui.pid)
             (d / "state.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
-            if not _wait(f"{state['ui']}/healthz", 90):
-                print(f"FAIL ui did not become healthy; see {d / 'ui.log'}")
-                return 1
+            if not _wait(f"{state['ui']}/healthz", 90, ui):
+                return _fail(d, state, "ui did not become healthy", d / "ui.log")
     print(f"run {run_id}\napi {state['api']}" + (f"\nui  {state['ui']}" if "ui" in state else ""))
     return 0
 
