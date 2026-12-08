@@ -21,6 +21,15 @@ from forensics.privacy import PLACEHOLDERS, redact_pii
         ("STK 0123456789012 tại VCB", "0123456789012"),
         ("số tài khoản: 1903 5555 6666 77", "1903 5555 6666 77"),
         ("tài khoản ngân hàng 9704-1234-5678", "9704-1234-5678"),
+        ("TK 0123456789 tại ACB", "0123456789"),
+        ("CCCD 001 099 012 345 của kế toán", "001 099 012 345"),
+        ("CCCD 001.099.012.345", "001.099.012.345"),
+        ("CMND 123 456 789", "123 456 789"),
+        ("CMND số 012345678901", "012345678901"),
+        ("gọi (+84) 912 345 678", "912 345 678"),
+        ("gọi 0084912345678", "0084912345678"),
+        ("gọi +84 (0) 912 345 678", "912 345 678"),
+        ("tổng đài 028 3822 1234", "028 3822 1234"),
     ],
 )
 def test_identifiers_are_removed(raw, secret):
@@ -38,6 +47,13 @@ def test_identifiers_are_removed(raw, secret):
         "Chậm nộp thuế 10 ngày",
         "Xử lý vân tay 500 nhân viên, nộp hồ sơ sau 80 ngày",
         "Doanh thu 1234567890 đồng",
+        "Phạt vi phạm hợp đồng 5.000.000.000 đồng trên giá trị nghĩa vụ bị vi phạm 84.500.000.000 đồng",
+        "Giá trị hợp đồng 84 500 000 000 đồng",
+        "Chuyển vào tài khoản 100.000.000.000 đồng theo hợp đồng",
+        "Số dư tài khoản 500000000 đồng",
+        "Số dư tài khoản 2.500.000 VND",
+        "Doanh thu 84912345678 đồng",
+        "Vốn 012345678901 đồng",
     ],
 )
 def test_legal_facts_survive(text):
