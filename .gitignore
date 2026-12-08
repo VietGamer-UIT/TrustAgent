@@ -42,3 +42,6 @@ Backend/uploads/
 .claude/runlog.md
 .claude/settings.local.json
 .claude/final-report.md
+
+# TypeScript incremental build state
+*.tsbuildinfo
