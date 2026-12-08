@@ -86,8 +86,8 @@ npm run dev
 ## 🔐 Security & Data Separation
 
 **Production vs. Experimental Data:**
-TrustAgent strictly separates production data from experimental or historical contest artifacts. 
-- The production database resides in `Backend/rag/chroma_db`. 
+TrustAgent strictly separates production data from experimental or historical contest artifacts.
+- The production database resides in `Backend/rag/chroma_db`.
 - **NO** third-party datasets (including historical test/train/public/private data) are distributed, stored, or reconstructed in this repository.
 
 For more details on our strict data isolation and artifact policy, see [SECURITY.md](SECURITY.md).

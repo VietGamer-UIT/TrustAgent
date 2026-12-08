@@ -12,14 +12,14 @@ The primary TrustAgent application handles complex document workflows (like audi
 flowchart TD
     User([User]) --> API[TrustAgent API / Frontend]
     API --> QP[Query Processing & Intent Classification]
-    
+
     QP --> Agents[Agent Swarm (Document, Tax, Legal)]
-    
+
     Agents <--> RAG[Legal RAG Layer / ChromaDB]
-    
+
     Agents --> Forensics[Forensics Module]
     Forensics <--> Z3[Z3 Theorem Prover Engine]
-    
+
     Forensics --> Decision[Decision / Output Layer]
     Decision --> User
 ```
@@ -41,16 +41,16 @@ During intensive engineering phases (such as the UIT DSC 2026 period), TrustAgen
 ```mermaid
 flowchart TD
     Q([User Query]) --> Pre[Query Preprocessing]
-    
+
     Pre --> Dense[Dense Retrieval Top-N]
     Pre --> Sparse[BM25 Lexical Retrieval Top-N]
-    
+
     Dense --> Union[Candidate Union / Fusion]
     Sparse --> Union
-    
+
     Union --> ChunkScoring[Multi-Chunk Document Scoring]
     ChunkScoring --> Reranker[Cross-Encoder Reranking]
-    
+
     Reranker --> Final[Top-K Evidence Selection]
     Final --> Downstream[Downstream TrustAgent Answering]
 ```
