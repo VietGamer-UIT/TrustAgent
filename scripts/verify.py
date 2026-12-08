@@ -8,6 +8,7 @@ A step whose tool is missing prints "SKIPPED: <reason>" in the summary instead o
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -18,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -78,14 +80,20 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def _http(method: str, url: str, body: bytes | None = None, key: str | None = None) -> tuple[int, bytes]:
-    headers = {"Content-Type": "application/json", **({"X-API-Key": key} if key else {})}
-    req = urllib.request.Request(url, data=body, method=method, headers=headers)
+def _request(method: str, url: str, body: bytes | None = None, headers: dict | None = None):
+    """(status, response headers, body) without raising on 4xx/5xx."""
+    req = urllib.request.Request(url, data=body, method=method, headers=headers or {})
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
-            return resp.status, resp.read()
+            return resp.status, resp.headers, resp.read()
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read()
+        return exc.code, exc.headers, exc.read()
+
+
+def _http(method: str, url: str, body: bytes | None = None, key: str | None = None) -> tuple[int, bytes]:
+    headers = {"Content-Type": "application/json", **({"X-API-Key": key} if key else {})}
+    status, _, data = _request(method, url, body, headers)
+    return status, data
 
 
 def step_smoke_and_pip_check() -> None:
@@ -231,6 +239,75 @@ def step_frontend() -> None:
         if value.encode() in path.read_bytes()
     )
     record("client bundle has no secrets", "FAIL" if leaks else "PASS", "; ".join(leaks))
+    _frontend_e2e(npm, fe, sentinels["BASIC_AUTH_PASSWORD"])
+
+
+def _frontend_e2e(npm: str, fe: Path, password: str) -> None:
+    """Start the built UI (no backend behind it) and probe basic auth, CSRF guards and caching."""
+    port = _free_port()
+    base = f"http://127.0.0.1:{port}"
+    password += "-mật-khẩu"  # non-ASCII on purpose
+    env = {
+        **os.environ,
+        "PORT": str(port),
+        "BACKEND_URL": "http://127.0.0.1:9",
+        "BACKEND_API_KEY": "verify-unused-key-0000",
+        "BASIC_AUTH_USER": "verify",
+        "BASIC_AUTH_PASSWORD": password,
+    }
+    token = base64.b64encode(f"verify:{password}".encode()).decode()
+    auth = {"Authorization": f"Basic {token}"}
+    verify_url = f"{base}/api/v1/forensics/verify"
+    body = json.dumps({"user_input": "Hợp đồng trị giá 500 triệu, phạt 60 triệu"}).encode()
+    as_json = {**auth, "Content-Type": "application/json"}
+    proc = subprocess.Popen([npm, "start"], cwd=fe, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        if not _wait_for(f"{base}/healthz"):
+            record("frontend e2e", "FAIL", "next start did not answer /healthz")
+            return
+        checks = {
+            "no auth -> 401": _request("GET", base + "/")[0] == 401,
+            "wrong password -> 401": _request("GET", base + "/", headers={"Authorization": "Basic dmVyaWZ5Ong="})[0]
+            == 401,
+            "auth (UTF-8 password) -> 200": _request("GET", base + "/", headers=auth)[0] == 200,
+            "lowercase scheme -> 200": _request("GET", base + "/", headers={"Authorization": f"basic {token}"})[0]
+            == 200,
+            "pages not cacheable": "no-store"
+            in (_request("GET", base + "/", headers=auth)[1].get("Cache-Control") or ""),
+            "text/plain POST -> 415": _request("POST", verify_url, body, {**auth, "Content-Type": "text/plain"})[0]
+            == 415,
+            "cross-site POST -> 403": _request("POST", verify_url, body, {**as_json, "Sec-Fetch-Site": "cross-site"})[0]
+            == 403,
+            "foreign Origin POST -> 403": _request(
+                "POST", verify_url, body, {**as_json, "Origin": "https://evil.example"}
+            )[0]
+            == 403,
+            "same-origin POST reaches backend (502)": _request(
+                "POST", verify_url, body, {**as_json, "Origin": base, "Sec-Fetch-Site": "same-origin"}
+            )[0]
+            == 502,
+            "unlisted route -> 404": _request("POST", f"{base}/api/v1/audit", body, as_json)[0] == 404,
+        }
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    failed = [name for name, ok in checks.items() if not ok]
+    record("frontend e2e", "FAIL" if failed else "PASS", "; ".join(failed))
+
+
+def _wait_for(url: str, seconds: int = 60) -> bool:
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        try:
+            if _request("GET", url)[0] == 200:
+                return True
+        except OSError:
+            pass
+        time.sleep(0.5)
+    return False
 
 
 def _browser_files(next_dir: Path):

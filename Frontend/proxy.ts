@@ -12,10 +12,12 @@ function safeEqual(a: string, b: string): boolean {
 }
 
 function credentialsMatch(header: string | null, user: string, password: string): boolean {
-  if (!header?.startsWith('Basic ')) return false
+  // RFC 7617: the scheme is case-insensitive and credentials are UTF-8.
+  const match = header?.match(/^basic\s+(\S+)\s*$/i)
+  if (!match) return false
   let decoded: string
   try {
-    decoded = atob(header.slice(6).trim())
+    decoded = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(match[1]), (c) => c.charCodeAt(0)))
   } catch {
     return false
   }
