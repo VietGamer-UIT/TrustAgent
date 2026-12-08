@@ -13,13 +13,17 @@ from forensics.config import Settings
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
+KEYS = {"acme": "key-acme-0123456789", "beta": "key-beta-9876543210"}
+ACME = {"X-API-Key": KEYS["acme"]}
+BETA = {"X-API-Key": KEYS["beta"]}
+
 
 def make_settings(tmp_path: Path, **overrides) -> Settings:
     values = {
         "app_env": "development",
         "database_url": f"sqlite+aiosqlite:///{(tmp_path / 'audit.db').as_posix()}",
         "gemini_api_key": "",
-        "trustagent_api_key": "",
+        "trustagent_api_keys": ",".join(f"{t}:{k}" for t, k in KEYS.items()),
         "trustagent_llm_extraction": False,
         "enable_legacy_document_flow": False,
     }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -25,7 +26,8 @@ class Settings(BaseSettings):
         env_ignore_empty=True,
     )
 
-    app_env: str = "development"
+    # Anything but these two is a typo and fails at startup instead of silently running as dev.
+    app_env: Literal["development", "production"] = "development"
     database_url: str = _DEFAULT_SQLITE
 
     gemini_api_key: str = Field(default="", validation_alias=AliasChoices("GEMINI_API_KEY", "GOOGLE_API_KEY"))
@@ -38,8 +40,26 @@ class Settings(BaseSettings):
 
     enable_legacy_document_flow: bool = False
 
-    # Key required on POST /api/v1/audit. Empty = no check (dev only; tightened in the security pass).
-    trustagent_api_key: str = ""
+    # API keys per tenant: "tenant:key,tenant:key". Required in production; every route but /health needs one.
+    trustagent_api_keys: str = ""
+    # Development only: run without any API key (every caller is tenant "dev"). Refused in production.
+    allow_insecure_dev: bool = False
+    # Comma-separated browser origins allowed to call the API directly. Empty = no CORS headers at all.
+    cors_origins: str = ""
+
+    max_request_bytes: int = 64 * 1024
+    upload_max_bytes: int = 5 * 1024 * 1024
+    rate_limit_per_minute: int = 60
+    # Upper bound for one check (LLM + Z3). The worker thread may keep running after the client gets 504.
+    request_timeout_s: float = 30.0
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env == "production"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
     @property
     def llm_enabled(self) -> bool:

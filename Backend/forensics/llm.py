@@ -53,9 +53,12 @@ def generate_json(prompt: str, settings: Settings, system_instruction: str | Non
 
 
 def generate_text(prompt: str, settings: Settings) -> str:
-    """Free-text generation (legacy legal lookup). Raises LLMUnavailable on any failure."""
-    if not settings.gemini_api_key.strip():
-        raise LLMUnavailable("No Gemini API key")
+    """Free-text generation (legacy legal lookup). Raises LLMUnavailable on any failure.
+
+    Same switch as extraction: text only leaves the server when TRUSTAGENT_LLM_EXTRACTION is on.
+    """
+    if not settings.llm_enabled:
+        raise LLMUnavailable("LLM is disabled")
     try:
         from google import genai
         from google.genai import types

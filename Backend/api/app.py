@@ -6,17 +6,35 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from api import b2b, forensics
+from api.security import SecurityMiddleware, parse_api_keys
 from forensics.config import Settings, get_settings
 from forensics.database.session import Database
 from forensics.pipeline import AuditPipeline
 
 VERSION = "2.0.0"
+UPLOAD_PATH = "/api/v1/kiem-tra/upload"
+DOCS_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
+
+
+def _check_security_settings(settings: Settings) -> dict[str, str]:
+    """Refuse to start with an unsafe configuration. Returns {api_key: tenant}."""
+    keys = parse_api_keys(settings.trustagent_api_keys)
+    if settings.is_production:
+        if settings.allow_insecure_dev:
+            raise RuntimeError("ALLOW_INSECURE_DEV must not be set when APP_ENV=production.")
+        if not keys:
+            raise RuntimeError("APP_ENV=production needs TRUSTAGENT_API_KEYS (tenant:key,...).")
+    elif not keys and not settings.allow_insecure_dev:
+        raise RuntimeError("Set TRUSTAGENT_API_KEYS, or ALLOW_INSECURE_DEV=true to run locally without keys.")
+    return keys
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
+    keys = _check_security_settings(settings)
     db = Database(settings.database_url)
 
     @asynccontextmanager
@@ -25,7 +43,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         await db.dispose()
 
-    app = FastAPI(title="TrustAgent API", version=VERSION, lifespan=lifespan)
+    docs = not settings.is_production
+    app = FastAPI(
+        title="TrustAgent API",
+        version=VERSION,
+        lifespan=lifespan,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
+    )
     app.state.settings = settings
     app.state.db = db
     app.state.pipeline = AuditPipeline(settings)
@@ -40,4 +66,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         from legacy.routes import router as legacy_router
 
         app.include_router(legacy_router)
+
+    # Added first = runs inside CORS, so CORS preflights are answered without an API key.
+    app.add_middleware(
+        SecurityMiddleware,
+        api_keys=keys,
+        allow_insecure_dev=settings.allow_insecure_dev,
+        public_paths=frozenset({"/health"}) | (DOCS_PATHS if docs else frozenset()),
+        max_body_bytes=settings.max_request_bytes,
+        # Multipart framing adds a little on top of the file itself.
+        body_limits={UPLOAD_PATH: settings.upload_max_bytes + 16 * 1024},
+        rate_limit_per_minute=settings.rate_limit_per_minute,
+    )
+    if settings.cors_origin_list:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.cors_origin_list,
+            allow_methods=["GET", "POST"],
+            allow_headers=["Content-Type", "X-API-Key"],
+        )
     return app

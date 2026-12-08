@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 from api.app import create_app
 from forensics.config import Settings
-from tests.conftest import iter_routes, make_settings
+from tests.conftest import ACME, iter_routes, make_settings
 
 
 def test_health_ok(client):
@@ -14,7 +14,9 @@ def test_health_ok(client):
 
 
 def test_audit_returns_schema_without_llm_key(client):
-    response = client.post("/api/v1/audit", json={"description": "Công ty phát hành trái phiếu doanh nghiệp."})
+    response = client.post(
+        "/api/v1/audit", json={"description": "Công ty phát hành trái phiếu doanh nghiệp."}, headers=ACME
+    )
     assert response.status_code == 200
     body = response.json()
     assert set(body) >= {
@@ -45,10 +47,10 @@ def test_legacy_routes_mount_with_flag(tmp_path):
 
 
 def test_audit_key_from_settings_is_enforced(tmp_path, monkeypatch):
-    monkeypatch.delenv("TRUSTAGENT_API_KEY", raising=False)
+    monkeypatch.delenv("TRUSTAGENT_API_KEYS", raising=False)
     # A key that only lives in .env reaches the app through Settings, never os.environ.
     env_file = tmp_path / ".env"
-    env_file.write_text("TRUSTAGENT_API_KEY=supersecret-key-123\n", encoding="utf-8")
+    env_file.write_text("TRUSTAGENT_API_KEYS=acme:supersecret-key-123\n", encoding="utf-8")
     settings = Settings(
         _env_file=env_file,
         trustagent_llm_extraction=False,
