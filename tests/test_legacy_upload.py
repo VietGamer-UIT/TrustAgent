@@ -112,3 +112,31 @@ def test_legal_lookup_runs_off_the_event_loop_with_the_request_timeout(tmp_path,
 def test_upload_accepts_xml_mime_with_parameters(client, seen_paths):
     files = {"file": ("hd.xml", b"<HDon/>", "text/xml; charset=utf-8")}
     assert client.post("/api/v1/kiem-tra/upload", files=files, headers=ACME).status_code == 200
+
+
+def test_upload_flow_runs_off_the_event_loop_with_the_request_timeout(tmp_path, monkeypatch):
+    # The real flow parses XML synchronously inside async functions; this stands in for it.
+    async def blocking_flow(incident_id, evidence_paths):
+        time.sleep(2)
+        return {"ok": True}
+
+    monkeypatch.setattr(legacy.routes, "run_document_flow", blocking_flow)
+    app = create_app(make_settings(tmp_path, enable_legacy_document_flow=True, request_timeout_s=0.3))
+    with TestClient(app) as c:
+        started = time.perf_counter()
+        r = upload(c, "a.xml", XML)
+        assert r.status_code == 504
+        assert time.perf_counter() - started < 1.5
+
+
+def test_invoice_check_keeps_file_data_out_of_logs(tmp_path, caplog):
+    from legacy.invoice_core import process_invoice
+
+    path = tmp_path / "hd.xml"
+    path.write_text(
+        "<HDon><KHHDon>C26TAA</KHHDon><SHDon>98765431</SHDon><NLap>khong-phai-ngay</NLap></HDon>", encoding="utf-8"
+    )
+    with caplog.at_level("INFO"):
+        process_invoice(str(path))
+    logged = " ".join(r.getMessage() for r in caplog.records if r.levelno >= 20)
+    assert "98765431" not in logged and "khong-phai-ngay" not in logged

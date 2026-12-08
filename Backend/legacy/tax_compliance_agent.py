@@ -270,7 +270,8 @@ async def _chay_voi_thu_lai(
                     "timestamp": datetime.now(tz=UTC).isoformat(),
                 }
             )
-            logger.warning("[%s] '%s' lần %d/%d thất bại: %s", TEN_AGENT, ten_cong_cu, lan, MAX_THU_LAI, exc)
+            # Exception text can carry invoice data, so only its type is logged.
+            logger.warning("[%s] tool failed attempt %d/%d: %s", TEN_AGENT, lan, MAX_THU_LAI, type(exc).__name__)
 
-    logger.error("[%s] '%s' đã hết %d lần thử.", TEN_AGENT, ten_cong_cu, MAX_THU_LAI)
+    logger.error("[%s] tool gave up after %d attempts", TEN_AGENT, MAX_THU_LAI)
     return None

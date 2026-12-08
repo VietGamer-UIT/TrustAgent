@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import uuid
 from pathlib import Path
@@ -23,6 +24,11 @@ ALLOWED_MIME = {"application/xml", "text/xml"}
 _CHUNK = 64 * 1024
 
 
+def _run_flow(incident_id: str, path: str) -> dict:
+    """The flow parses XML synchronously, so it gets its own event loop in a worker thread."""
+    return asyncio.run(run_document_flow(incident_id, [path]))
+
+
 def _media_type(content_type: str | None) -> str:
     """'text/xml; charset=utf-8' -> 'text/xml'."""
     return (content_type or "").split(";", 1)[0].strip().lower()
@@ -39,7 +45,8 @@ async def upload_kiem_tra(request: Request, file: Annotated[UploadFile, File()])
 
     limit = request.app.state.settings.upload_max_bytes
     incident_id = str(uuid.uuid4())
-    with tempfile.TemporaryDirectory(prefix="trustagent-upload-") as tmp:
+    # ignore_cleanup_errors: after a timeout the abandoned worker may still hold the file open (Windows).
+    with tempfile.TemporaryDirectory(prefix="trustagent-upload-", ignore_cleanup_errors=True) as tmp:
         path = Path(tmp) / f"{incident_id}.xml"
         size = 0
         with path.open("wb") as out:
@@ -51,7 +58,7 @@ async def upload_kiem_tra(request: Request, file: Annotated[UploadFile, File()])
                     )
                 out.write(chunk)
         # TemporaryDirectory removes the file on every exit path, including errors in the flow.
-        return await run_document_flow(incident_id, [str(path)])
+        return await run_blocking(request, _run_flow, incident_id, str(path))
 
 
 class LegalQueryRequest(BaseModel):

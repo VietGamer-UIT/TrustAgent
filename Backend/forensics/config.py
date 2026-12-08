@@ -48,7 +48,7 @@ class Settings(BaseSettings):
     cors_origins: str = ""
 
     max_request_bytes: int = 64 * 1024
-    upload_max_bytes: int = 5 * 1024 * 1024
+    upload_max_bytes: int = 1024 * 1024  # e-invoice XML files are tens of KB
     rate_limit_per_minute: int = 60
     # Upper bound for one check (LLM + Z3). The worker thread may keep running after the client gets 504.
     request_timeout_s: float = 30.0

@@ -110,7 +110,7 @@ class InvoiceParser:
                 # Xử lý định dạng yyyy-mm-dd
                 return datetime.strptime(date_str[:10], "%Y-%m-%d")
             except ValueError as e:
-                logger.warning(f"Không thể parse thời gian: {date_str} - {e}")
+                logger.warning("invoice date not parsed: %s", type(e).__name__)
                 return None
 
     def parse(self) -> InvoiceData:
@@ -293,5 +293,6 @@ def process_invoice(file_path: str) -> ValidationResult:
     validator = InvoiceValidator(data, parser.raw_content)
     result = validator.validate_all()
 
-    logger.info(f"Kết quả kiểm định HĐ {result.invoice_id}: {result.status}")
+    # The invoice number comes from the uploaded file, so it stays out of the log.
+    logger.info("invoice checked status=%s", result.status)
     return result
