@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -92,3 +93,22 @@ def test_temp_file_removed_when_flow_fails(tmp_path, monkeypatch):
         r = upload(c, "a.xml", XML)
     assert r.status_code == 500
     assert seen and not Path(seen[0]).exists()
+
+
+def test_legal_lookup_runs_off_the_event_loop_with_the_request_timeout(tmp_path, monkeypatch):
+    def slow_lookup(query, settings):
+        time.sleep(2)
+        return "answer", "context"
+
+    monkeypatch.setattr(legacy.routes, "answer_legal_question", slow_lookup)
+    app = create_app(make_settings(tmp_path, enable_legacy_document_flow=True, request_timeout_s=0.3))
+    with TestClient(app) as c:
+        started = time.perf_counter()
+        r = c.post("/api/v1/tra-cuu-luat", json={"query": "thời hạn thông báo sự cố"}, headers=ACME)
+        assert r.status_code == 504
+        assert time.perf_counter() - started < 1.5
+
+
+def test_upload_accepts_xml_mime_with_parameters(client, seen_paths):
+    files = {"file": ("hd.xml", b"<HDon/>", "text/xml; charset=utf-8")}
+    assert client.post("/api/v1/kiem-tra/upload", files=files, headers=ACME).status_code == 200
