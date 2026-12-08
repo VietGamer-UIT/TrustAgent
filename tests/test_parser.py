@@ -212,6 +212,8 @@ def test_money_formats(raw, vnd):
         "CMND 123456789 Đồng Nai",
         "năm 2025 Đồng Tháp",
         "CMND 123456789 tỷ lệ 5%",
+        "năm 2024 đồng thời",
+        "gọi 0912 345 678 đồng",
     ],
 )
 def test_identifiers_and_places_are_not_amounts(raw):

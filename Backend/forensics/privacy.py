@@ -1,14 +1,14 @@
 """Remove personal identifiers from free text before it is stored, logged or sent to an LLM.
 
-Money amounts are legal facts, so redaction never touches a span that `find_amounts` (the same
-function the rules read amounts with) recognises. Identifier patterns apply everywhere else.
+Amounts and head counts are legal facts, so redaction never touches a span that `quantity_spans` (built on
+the same functions the rules read them with) recognises. Identifier patterns apply everywhere else.
 """
 
 from __future__ import annotations
 
 import re
 
-from forensics.semantic.money import find_amounts
+from forensics.semantic.money import quantity_spans
 
 _SEP = r"[\s.\-–]?"
 # An identifier never starts inside a longer number ("1.000.000.000.000" holds no CCCD).
@@ -25,10 +25,10 @@ PLACEHOLDERS = (EMAIL, ACCOUNT, ID_CARD, PHONE)
 
 _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+"), EMAIL),
-    # Bank account: only after an account keyword, digits possibly grouped.
+    # Bank account: 8+ digits after an account keyword (6-digit "TK 131101" is a ledger account), possibly grouped.
     (
         re.compile(
-            rf"(?i)\b(STK|TK|số\s+tài\s+khoản|tài\s+khoản(?:\s+ngân\s+hàng)?)(\s*:?\s*)\d(?:{_SEP}\d){{5,29}}{_END}"
+            rf"(?i)\b(STK|TK|số\s+tài\s+khoản|tài\s+khoản(?:\s+ngân\s+hàng)?)(\s*:?\s*)\d(?:{_SEP}\d){{7,29}}{_END}"
         ),
         rf"\1\2{ACCOUNT}",
     ),
@@ -54,28 +54,35 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(rf"(?<!\+){_START}(?:\(\s*0?2\d\s*\)|(?:\+84\s?|0)2\d)(?:{_SEP}\d){{8}}{_END}"), PHONE),
 )
 
-# Each pass can expose a neighbour: in "0912345678,0987654321" the second number starts after
-# "digit," and is only matched once the first has become a placeholder.
-_MAX_PASSES = 3
+# Quantities are swapped for digit-free private-use tokens while the patterns run, so an identifier
+# can never take digits from an amount ("CMND 123456789 500 triệu") nor hide behind one.
+_MASK = re.compile("(.)", re.DOTALL)
+_MASK_BASE = 0xE100
+
+
+def _mask_quantities(text: str) -> tuple[str, list[str]]:
+    kept: list[str] = []
+    parts: list[str] = []
+    pos = 0
+    for start, end in quantity_spans(text):
+        parts += [text[pos:start], f"{chr(_MASK_BASE + len(kept))}"]
+        kept.append(text[start:end])
+        pos = end
+    parts.append(text[pos:])
+    return "".join(parts), kept
 
 
 def _redact_once(text: str) -> str:
     for pattern, replacement in _PATTERNS:
-        amounts = [(a.start, a.end) for a in find_amounts(text)]
-
-        def replace(m: re.Match[str], replacement: str = replacement, amounts: list = amounts) -> str:
-            if any(m.start() < end and start < m.end() for start, end in amounts):
-                return m.group(0)
-            return m.expand(replacement)
-
-        text = pattern.sub(replace, text)
+        text = pattern.sub(replacement, text)
     return text
 
 
 def redact_pii(text: str) -> str:
-    for _ in range(_MAX_PASSES):
-        redacted = _redact_once(text)
-        if redacted == text:
-            break
-        text = redacted
-    return text
+    masked, kept = _mask_quantities(text)
+    # Each pass can expose a neighbour: in "0912345678,0987654321" the second number starts after
+    # "digit," and is only matched once the first has become a placeholder. Every change removes
+    # digits, so this ends.
+    while (redacted := _redact_once(masked)) != masked:
+        masked = redacted
+    return _MASK.sub(lambda m: kept[ord(m.group(1)) - _MASK_BASE], masked)

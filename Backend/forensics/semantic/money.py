@@ -30,8 +30,9 @@ _UNITS = {
 _UNIT_ALT = "|".join(sorted(map(re.escape, _UNITS), key=len, reverse=True))
 # The number must start and end at a digit boundary; the unit must not run into a following letter.
 # "84 500 000 000 đồng": thousands may also be grouped with single spaces.
+# (?<!\d\s): "0912 345 678 đồng" holds no amount "345 678 đồng"; a number never starts mid-group.
 _AMOUNT_RE = re.compile(
-    rf"(?<![\d.,])([1-9]\d{{0,2}}(?: \d{{3}})+|\d+(?:[.,]\d+)*)\s*({_UNIT_ALT})(?![a-zà-ỹđ])", re.IGNORECASE
+    rf"(?<![\d.,])(?<!\d\s)([1-9]\d{{0,2}}(?: \d{{3}})+|\d+(?:[.,]\d+)*)\s*({_UNIT_ALT})(?![a-zà-ỹđ])", re.IGNORECASE
 )
 # Thousands groups: first group 1-3 digits without a leading zero, then groups of exactly 3,
 # optionally followed by a decimal part written with the other separator.
@@ -65,7 +66,9 @@ def _number(text: str) -> Fraction | None:
 
 
 # Words whose first syllable is a unit: "123456789 tỷ lệ" is a ratio, "0912345678 đồng nghiệp" a colleague.
-_UNIT_COMPOUND = re.compile(r"\s+(?:lệ|giá|nghiệp|ý|bộ|hồ|chí|phục|hành|sở\s+hữu)(?![a-zà-ỹđ])", re.IGNORECASE)
+_UNIT_COMPOUND = re.compile(
+    r"\s+(?:lệ|giá|nghiệp|ý|bộ|hồ|chí|phục|hành|thời|thuận|nghĩa|loạt|sở\s+hữu)(?![a-zà-ỹđ])", re.IGNORECASE
+)
 
 
 def _not_a_unit(text: str, m: re.Match[str]) -> bool:
@@ -93,3 +96,39 @@ def find_amounts(text: str) -> list[Amount]:
             continue
         found.append(Amount(m.start(), m.end(), vnd))
     return found
+
+
+@dataclass(frozen=True)
+class Count:
+    start: int
+    end: int
+    value: int
+
+
+_COUNT_NOUNS = "chủ thể|người dùng|khách hàng|nhân viên|bệnh nhân|học sinh|người|bản ghi|hồ sơ|record|user"
+_COUNT_RE = re.compile(
+    rf"(?<![\d.,])([1-9]\d*(?:[.,]\d{{3}})*)\s*(triệu|nghìn|ngàn)?\s*(?:{_COUNT_NOUNS})(?![a-zà-ỹđ])", re.IGNORECASE
+)
+_COUNT_SCALE = {"triệu": 10**6, "nghìn": 10**3, "ngàn": 10**3}
+
+
+def find_counts(text: str) -> list[Count]:
+    """Head counts such as "150.000 khách hàng" or "2 triệu người dùng" (data-subject thresholds)."""
+    return [
+        Count(
+            m.start(), m.end(), int(re.sub(r"[.,]", "", m.group(1))) * _COUNT_SCALE.get((m.group(2) or "").lower(), 1)
+        )
+        for m in _COUNT_RE.finditer(text)
+    ]
+
+
+def quantity_spans(text: str) -> list[tuple[int, int]]:
+    """Merged spans of every amount and count the rules read; redaction must leave them intact."""
+    spans = sorted([(a.start, a.end) for a in find_amounts(text)] + [(c.start, c.end) for c in find_counts(text)])
+    merged: list[tuple[int, int]] = []
+    for start, end in spans:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return merged

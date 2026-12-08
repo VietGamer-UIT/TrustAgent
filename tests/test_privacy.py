@@ -54,6 +54,17 @@ from forensics.privacy import PLACEHOLDERS, redact_pii
         ("CMND 123456789 tỷ lệ", "123456789"),
         ("tổng đài (028) 3822 1234", "3822 1234"),
         ("gọi 0912–345–678", "345–678"),
+        # An identifier next to an amount loses none of its digits to the amount, and vice versa.
+        ("CMND 123456789 500 triệu", "123456789"),
+        ("Liên hệ 0912 345 678 đồng thời gửi hợp đồng", "0912 345 678"),
+        ("CCCD 001 203 004 567 đồng thời nộp", "001 203 004 567"),
+        ("STK 1903 1234 5678 9012 đồng thời báo lại", "1903 1234 5678 9012"),
+        ("STK 123456789 đồng thời chuyển khoản", "123456789"),
+        ("liên hệ 0912 345 678 đ", "0912 345 678"),
+        ("gọi 0912 345 678 tr", "0912 345 678"),
+        # Long lists: every item goes, not just the first three.
+        ("SĐT: 0912345678,0987654321,0901234567,0933333333", "0933333333"),
+        ("CCCD 001203004567,001203004568,001203004569,001203004570", "001203004570"),
     ],
 )
 def test_identifiers_are_removed(raw, secret):
@@ -85,6 +96,10 @@ def test_identifiers_are_removed(raw, secret):
         "Số dư tài khoản 2000000 billion",
         "chứng minh 120.000.000,00 đồng là đủ",
         "Doanh thu 1.000.000.000.000 tại thị trường",
+        # Counts are legal facts too (data-subject thresholds), even after an account keyword.
+        "Chuyển dữ liệu của tài khoản 150.000 khách hàng ra nước ngoài",
+        "Xử lý dữ liệu tài khoản 2.500.000 người dùng",
+        "Hạch toán vào TK 131101",
     ],
 )
 def test_legal_facts_survive(text):
@@ -121,6 +136,7 @@ AMOUNT_CORPUS = [
     "STK 0123456789012 Đồng Tháp nhận 50 million, TK 9704-1234-5678 nhận 1,5 tỷ",
     "Doanh thu 40,000,000 VND, SĐT 0912345678,0987654321, email a@b.vn, CMND 123456789 Đồng Nai",
     "chứng minh 120.000.000,00 đồng; hotline 84 912 345 678; tổng đài 028 3822 1234; phạt 8%",
+    "CMND 123456789 500 triệu, liên hệ 0912 345 678 đồng thời gửi hợp đồng trị giá 2 tỷ",
 ]
 
 
@@ -139,3 +155,10 @@ def test_redaction_does_not_flip_the_contract_verdict(tmp_path):
     pipeline = AuditPipeline(make_settings(tmp_path))
     assert pipeline.run(redact_pii(text)).is_compliant is False
     assert pipeline.run(text).is_compliant is False
+
+
+def test_redaction_keeps_the_data_subject_count():
+    from forensics.semantic.money import find_counts
+
+    text = "Công ty chuyển dữ liệu cá nhân cơ bản của tài khoản 150.000 khách hàng sang máy chủ ở nước ngoài"
+    assert [c.value for c in find_counts(redact_pii(text))] == [c.value for c in find_counts(text)] == [150_000]
