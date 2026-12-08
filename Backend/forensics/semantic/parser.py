@@ -49,6 +49,23 @@ _PERCENT_RE = re.compile(r"(?<![\d.,])(\d+(?:[.,]\d+)?)\s*%")
 _PENALTY_FIGURE_RE = re.compile(r"phạt.{0,60}?(?:\d\s*%|\d\s*(?:tỷ|tỉ|triệu|tr\b|nghìn|ngàn|đồng|vnđ|vnd|đ\b))")
 
 
+_SENTENCE_BREAK = re.compile(r"\.(?:\s|$)|[;\n]")
+_STATE_FINE = re.compile(
+    r"\bbị phạt\b.*\b(?:thuế|hành chính|cơ quan|xử phạt)\b|\b(?:thuế|hành chính|xử phạt)\b.*\bbị phạt\b"
+)
+
+
+def _contract_penalty_stated(text: str) -> bool:
+    """A contractual penalty with a figure: "phạt vi phạm"/"phạt hợp đồng", or "phạt" in a sentence about the
+    contract. A fine from the tax office ("nộp thuế chậm và bị phạt 20 triệu") is not a contract penalty."""
+    for sentence in _SENTENCE_BREAK.split(text):
+        if not _PENALTY_FIGURE_RE.search(sentence) or _STATE_FINE.search(sentence):
+            continue
+        if "hợp đồng" in sentence or re.search(r"phạt (?:vi phạm|hợp đồng)", sentence):
+            return True
+    return False
+
+
 class KeywordParser:
     """
     Deterministic scenario detection and fact extraction (default mode, no API cost).
@@ -257,7 +274,7 @@ class KeywordParser:
         ):
             if any(kw in text for kw in keywords if kw not in _GENERIC_KEYWORDS):
                 found.append(scenario)
-        if "hợp đồng" in text and _PENALTY_FIGURE_RE.search(text):
+        if _contract_penalty_stated(text):
             found.append(ScenarioType.VN_CONTRACT_PENALTY)
         scenarios = list(dict.fromkeys(found))
         return [s for s in scenarios if s != ScenarioType.UNKNOWN] or [ScenarioType.UNKNOWN]
@@ -266,45 +283,99 @@ class KeywordParser:
 # ── Shared helpers ─────────────────────────────────────────────────────────
 
 _NEGATIONS = frozenset({"không", "chưa", "thiếu", "chẳng"})
-_MODALS = frozenset({"cần", "phải", "nên", "sẽ", "định", "muốn", "nếu"})
+_MODALS = frozenset({"cần", "phải", "nên", "sẽ", "muốn", "nếu", "dự định"})
 _CLAUSE_BREAK = re.compile(r"[.,;:!?\n]|\b(?:nhưng|tuy nhiên|song)\b")
-# "phân quyền truy cập: chưa", "mã hóa chưa có", "phân quyền - không"
-# The negation must close the clause; "riêng lẻ không chuyển đổi" negates the next word, not "riêng lẻ".
-_NEGATED_AFTER = re.compile(
-    r"\s*[:\-–=]?\s*(?:vẫn\s+|cũng\s+)?(?:không|chưa|chẳng)"
-    r"(?:\s+(?:có|được|làm|áp dụng|thực hiện|triển khai|thiết lập|cấu hình|bật|đầy đủ))*\s*(?:$|[.,;:!?)\n]|và\b)"
-)
-# Negation words that do not negate the keyword: "không chỉ ... mà còn", "không ai ngoài admin có quyền".
+# Negation words that do not negate the keyword: "không chỉ ... mà còn".
 _NOT_A_NEGATION = re.compile(r"\b(?:không|chưa|chẳng)\s+(?:chỉ|những)\b")
-_AMBIGUOUS_NEGATION = re.compile(r"\bkhông\s+(?:ai|người nào|bên nào)\b")
+# Readings too uncertain to call either way: "không ai ngoài admin ...", "không thể bị ...", "không cho ...".
+_UNSURE_NEGATION = re.compile(r"\bkhông\s+(?:ai|người nào|bên nào|thể|cho|để)\b")
+# Words a negation may follow and still negate the keyword: "phân quyền truy cập thì chưa có".
+# Also the nouns that complete a measure ("phân quyền truy cập còn thiếu").
+_NEGATION_LEAD = frozenset(
+    {"thì", "còn", "hiện", "vẫn", "đều", "cũng", "hoàn", "toàn", "là", "truy", "cập", "dữ", "liệu", "hệ", "thống"}
+)
+
+AFFIRMED, NEGATED, UNSURE, IGNORED = "affirmed", "negated", "unsure", "ignored"
+
+
+def _reading(text: str, start: int, end: int, look_after: bool = True, span: int = 6) -> str:
+    """How the mention text[start:end] is used: affirmed, negated, unsure, or ignored (intention, condition).
+
+    Before the mention, a negation among the six syllables of the same clause negates it ("chưa đánh giá
+    tác động"). After it, a negation that opens the rest of the clause negates it ("phân quyền truy cập:
+    chưa xây dựng", "mã hóa còn thiếu"); one further along may belong to another verb ("phân quyền để nhân
+    viên không xem được"), so it makes the reading unsure. A question ("có mã hóa không?") is unsure.
+    `look_after=False` for subjects and objects: in "nhà cung cấp nước ngoài không đăng ký thuế" the
+    negation belongs to the verb that follows, not to the supplier. `span` is how many syllables before the
+    mention are searched; a transfer abroad often puts the verb far from the place ("không gửi dữ liệu vân
+    tay cho đối tác Trung Quốc").
+    """
+    before = _CLAUSE_BREAK.split(text[max(0, start - 15 * span) : start])[-1]
+    if _UNSURE_NEGATION.search(before):
+        return UNSURE
+    words = _NOT_A_NEGATION.sub(" ", before).split()[-span:]
+    if _NEGATIONS.intersection(words):
+        return NEGATED
+    phrase = " ".join(words)
+    if _MODALS.intersection(words) - ({"định"} if "quy định" in phrase else set()) or "dự định" in phrase:
+        return IGNORED
+    if "giả sử" in phrase:
+        return IGNORED
+    if not look_after:
+        return AFFIRMED
+
+    rest = text[end : end + 80]
+    # "label: value" ("phân quyền truy cập: chưa"): the label may run a few more words past the keyword.
+    lead = re.match(r"[^.,;:!?\n]{0,15}?\s*[:\-–=]\s*", rest)
+    after = rest[lead.end() :] if lead else rest
+    clause = _CLAUSE_BREAK.split(after, maxsplit=1)[0]
+    # "về phân quyền truy cập, công ty chưa làm": the topic is stated, the verdict follows the comma.
+    if words and words[-1] == "về":
+        sentence = re.split(r"[.;!?\n]", after, maxsplit=1)[0]
+        return NEGATED if _NEGATIONS.intersection(_NOT_A_NEGATION.sub(" ", sentence).split()) else AFFIRMED
+    if re.match(r"[^.;\n]*?\bkhông\s*\?", after):
+        return UNSURE
+    tail = _NOT_A_NEGATION.sub(" ", clause)
+    if _UNSURE_NEGATION.search(tail):
+        return UNSURE
+    tail_words = tail.split()
+    for i, word in enumerate(tail_words):
+        if word in _NEGATIONS:
+            if all(w in _NEGATION_LEAD for w in tail_words[:i]):
+                return NEGATED
+            return UNSURE
+    return AFFIRMED
+
+
+def _readings(text: str, keywords: list[str] | tuple[str, ...], look_after: bool = True, span: int = 6) -> set[str]:
+    return {
+        _reading(text, m.start(), m.end(), look_after, span)
+        for kw in keywords
+        for m in re.finditer(re.escape(kw), text)
+    }
 
 
 def _stated(text: str, keywords: list[str] | tuple[str, ...]) -> bool | None:
-    """True if a keyword is affirmed, False if one is negated, None if none is mentioned or the reading is unsure.
+    """For requirement facts: False if any mention is negated, None if any is unsure or none is made, else True.
 
-    Negation is looked for in the six syllables before the keyword, inside the same clause
-    ("chưa đánh giá tác động đến an ninh quốc gia"), and right after it ("phân quyền truy cập: chưa").
-    "không chỉ ... mà còn" is not a negation; "không ai ngoài ... có quyền" cannot be read safely, so the
-    answer is None and the engine asks. A keyword under a modal or a condition ("cần đăng ký", "nếu lộ dữ
-    liệu") states an intention or a hypothesis, not a fact, so it is ignored.
+    Any negation wins, so an unmet requirement is never hidden by another sentence that sounds fine.
     """
-    verdict: bool | None = None
-    for kw in keywords:
-        for m in re.finditer(re.escape(kw), text):
-            before = _CLAUSE_BREAK.split(text[max(0, m.start() - 60) : m.start()])[-1]
-            if _AMBIGUOUS_NEGATION.search(before):
-                return None
-            words = _NOT_A_NEGATION.sub(" ", before).split()[-6:]
-            if _NEGATIONS.intersection(words) or _NEGATED_AFTER.match(text, m.end()):
-                return False
-            if not _MODALS.intersection(words) and not ({"giả", "sử"} <= set(words)):
-                verdict = True
-    return verdict
+    readings = _readings(text, keywords)
+    if NEGATED in readings:
+        return False
+    if UNSURE in readings:
+        return None
+    return True if AFFIRMED in readings else None
 
 
-def _mentions(text: str, keywords: list[str] | tuple[str, ...]) -> bool:
-    """For trigger facts: True only if a keyword is affirmed; not mentioned or negated is False."""
-    return _stated(text, keywords) is True
+def _mentions(text: str, keywords: list[str] | tuple[str, ...], span: int = 6) -> bool:
+    """For trigger facts: True if any mention is affirmed, even when another is negated.
+
+    "Trước đây không chuyển dữ liệu ra nước ngoài; từ tháng 3 đã chuyển ra nước ngoài" describes a
+    transfer, so the checks for it apply. An unsure mention also counts: a trigger that may hold makes the
+    engine ask rather than skip. Not mentioned, or only negated, is False.
+    """
+    return bool({AFFIRMED, UNSURE} & _readings(text, keywords, look_after=False, span=span))
 
 
 def _int_after(text: str, *patterns: str) -> int | None:
@@ -334,23 +405,30 @@ _DP_CROSS_BORDER = (
     "gcp",
     "google cloud",
 )
-# A named foreign country after a word that places the data there: "máy chủ ở Mỹ", "gửi cho đối tác Trung Quốc".
+# A named foreign country right after a word that places the data there ("máy chủ ở Mỹ", "đối tác Trung
+# Quốc xử lý"). The country must end the phrase or be followed by a word that cannot extend a place name,
+# so "mỹ phẩm", "Mỹ Đình", "Lào Cai" and "Đức Trọng" are not countries.
 _COUNTRIES = (
-    "mỹ|hoa kỳ|trung quốc|nhật bản|hàn quốc|singapore|ấn độ|thái lan|malaysia|indonesia|philippines|úc|"
-    "châu âu|eu|vương quốc anh|nga|canada|hồng kông|đài loan|campuchia|lào"
+    "mỹ|hoa kỳ|trung quốc|nhật bản|nhật|hàn quốc|singapore|ấn độ|thái lan|malaysia|indonesia|philippines|úc|"
+    "châu âu|eu|anh|vương quốc anh|pháp|đức|hà lan|ireland|thụy sĩ|nga|canada|hồng kông|đài loan|campuchia|lào"
+)
+_AFTER_COUNTRY = (
+    "xử lý|lưu|lưu trữ|sao lưu|phân tích|để|và|hoặc|theo|qua|từ|trong|với|của|nữa|rồi|thì|cho|làm|"
+    "quản lý|vận hành|tiếp nhận|nhận|sử dụng|dùng"
 )
 _FOREIGN_PLACE = re.compile(
-    rf"\b(?:ở|tại|sang|qua|đến|tới|cho|của|đặt ở|đặt tại|đối tác|công ty|máy chủ|server)\s+"
-    rf"(?:đối tác\s+|công ty\s+)?(?:{_COUNTRIES})\b"
+    rf"\b(?:ở|tại|sang|qua|đến|tới|đặt ở|đặt tại|đối tác|máy chủ|server|data center|trung tâm dữ liệu)\s+"
+    rf"(?:đối tác\s+|công ty\s+|máy chủ\s+)?(?:{_COUNTRIES})(?=\s*(?:$|[.,;:!?)\n]|(?:{_AFTER_COUNTRY})\b))"
 )
 
 
 def _cross_border(text: str, keywords: tuple[str, ...]) -> bool:
-    """Trigger fact: data leaves Việt Nam. A negated mention ("không chuyển ra nước ngoài") is False."""
-    stated = _stated(text, keywords)
-    if stated is False:
-        return False
-    return stated is True or bool(_FOREIGN_PLACE.search(text))
+    """Trigger fact: data leaves Việt Nam, by a keyword or a named foreign country, read like any trigger."""
+    if _mentions(text, keywords, span=12):
+        return True
+    return any(
+        _reading(text, m.start(), m.end(), look_after=False, span=12) == AFFIRMED for m in _FOREIGN_PLACE.finditer(text)
+    )
 
 
 _BREACH = (
@@ -399,7 +477,9 @@ def extract_data_protection(text: str) -> DataProtectionFacts:
     return DataProtectionFacts(
         is_sensitive_data=is_sensitive,
         has_access_control=_stated(
-            text, ("phân quyền", "kiểm soát truy cập", "giới hạn truy cập", "quyền truy cập", "access control", "rbac")
+            # Not bare "quyền truy cập": "nhân viên khác không có quyền truy cập" describes a restriction.
+            text,
+            ("phân quyền", "kiểm soát truy cập", "giới hạn truy cập", "access control", "rbac"),
         ),
         has_security_measures=_stated(
             text, ("biện pháp bảo mật", "mã hóa", "mã hoá", "encrypt", "aes", "tls", "tường lửa", "firewall")
@@ -435,11 +515,15 @@ def extract_bond(text: str) -> BondFacts:
     public_or_abroad = _mentions(text, ("ra công chúng", "thị trường quốc tế", "ra nước ngoài"))
     professional = _stated(text, ("chuyên nghiệp",))
     strategic = _stated(text, ("nhà đầu tư chiến lược",))
-    retail = _mentions(text, ("nhà đầu tư cá nhân", "nhỏ lẻ", "người dân", "bán rộng rãi", "không chuyên"))
-    if professional is not False and retail:
-        professional = False
+    retail = re.search(r"nhà đầu tư cá nhân(?!\s+chuyên nghiệp)|nhỏ lẻ|người dân|bán rộng rãi|không chuyên", text)
+    retail = retail is not None and _mentions(text, (retail.group(0),))
+    # Other buyers that may or may not qualify: the "only" facts cannot be True, and are not known to be False.
+    other_buyers = _mentions(text, ("người lao động", "cán bộ", "nhân viên", "khách hàng"))
     if retail:
-        professional_or_strategic = False
+        professional = professional_or_strategic = False
+    elif "cá nhân chuyên nghiệp" in text or other_buyers:
+        # Điểm d khoản 1 Điều 9 lets individual professional investors buy some bonds; that case is not modelled.
+        professional = professional_or_strategic = None
     elif professional is True or strategic is True:
         professional_or_strategic = True
     elif professional is False and strategic is False:
@@ -449,7 +533,10 @@ def extract_bond(text: str) -> BondFacts:
     return BondFacts(
         is_public_company=_mentions(text, ("công ty đại chúng",)),
         is_private_offering=offering and not public_or_abroad,
-        is_convertible_or_warrant=_mentions(text, ("chuyển đổi", "chứng quyền")),
+        # "chuyển đổi số" (digital transformation) is not a convertible bond.
+        is_convertible_or_warrant=_mentions(
+            text, ("trái phiếu chuyển đổi", "chuyển đổi thành cổ phiếu", "kèm chứng quyền", "chứng quyền")
+        ),
         has_audited_financials=_stated(text, ("kiểm toán", "audit")),
         professional_investors_only=professional,
         professional_or_strategic_only=professional_or_strategic,
@@ -473,13 +560,14 @@ def extract_tax_mgmt(text: str) -> TaxMgmtFacts:
     late = late or _mentions(
         text, ("chậm nộp", "nộp chậm", "nộp trễ", "nộp muộn", "quá hạn nộp", "nộp sau hạn", "nộp sau thời hạn")
     )
-    on_time = re.search(r"nộp[^.]{0,20}đúng (?:hạn|thời hạn)", text) is not None
+    # "nộp thuế TNCN cho nhân viên đúng hạn"; filing a return on time ("nộp tờ khai đúng hạn") is not paying.
+    on_time = re.search(r"nộp(?![^.,;]{0,40}?(?:tờ khai|hồ sơ))[^.,;]{0,40}?đúng (?:hạn|thời hạn)", text) is not None
     # Late wins over on time: "nộp thuế đúng hạn, riêng thuế GTGT tháng 5 nộp trễ" is a late payment.
     if days_late is None and on_time and not late:
         days_late = 0
     paid_late = True if late else (False if on_time else None)
     is_payment = _mentions(text, ("nộp thuế", "chậm nộp", "nộp chậm", "nợ thuế", "tiền thuế", "thời hạn nộp"))
-    is_payment = is_payment or late or re.search(r"\bthuế\b[^.]{0,40}\bnộp\b", text) is not None
+    is_payment = is_payment or late or re.search(r"\bthuế\b[^.,;()]{0,40}\bnộp\b", text) is not None
     return TaxMgmtFacts(is_tax_payment=is_payment, days_late=days_late, paid_late=paid_late)
 
 
@@ -493,18 +581,27 @@ def extract_tax_register(text: str) -> TaxRegisterFacts:
         text,
         ("giấy chứng nhận đăng ký doanh nghiệp", "đăng ký doanh nghiệp", "giấy phép kinh doanh", "một cửa liên thông"),
     )
+    # The cases of điểm a khoản 3: a licence to be set up and operate (a.1), no business registration (a.2),
+    # a foreign contractor declaring directly (a.3). A building permit or a domestic contractor is not one.
     direct = _mentions(
         text,
         (
-            "giấy phép",  # điểm a.1: giấy phép thành lập và hoạt động, or an equivalent licence
+            "giấy phép thành lập",
+            "giấy phép hoạt động",
             "quyết định thành lập",
-            "nhà thầu",
+            "nhà thầu nước ngoài",
+            "nhà thầu phụ nước ngoài",
             "trực tiếp với cơ quan thuế",
             "không thuộc diện đăng ký kinh doanh",
             "khai trương hoạt động chi nhánh",
         ),
     )
-    first = False if one_stop else (True if direct else (None if _mentions(text, ("lần đầu",)) else False))
+    if not _mentions(text, ("lần đầu",)):
+        first = False  # a change of information or any other registration is not a first registration
+    elif one_stop:
+        first = False
+    else:
+        first = True if direct else None
     late = _stated(text, ("trễ hạn", "quá hạn", "chậm đăng ký", "đăng ký muộn", "đăng ký trễ"))
     if late is None and re.search(r"đăng ký[^.]{0,20}đúng (?:hạn|thời hạn)", text):
         late = False
@@ -535,12 +632,21 @@ def _withheld_in_full(text: str) -> bool | None:
         return withheld
     if re.search(r"một phần|phần lớn|một số|chưa toàn bộ|không toàn bộ", text):
         return False
-    return True if "toàn bộ" in text else None
+    # "toàn bộ doanh thu" itself, not "toàn bộ hợp đồng", and not narrowed ("từ quảng cáo", "trừ ...").
+    whole = re.search(r"toàn bộ doanh thu(?:\s+(?:phát sinh\s+)?tại việt nam)?", text)
+    if (
+        whole is None
+        or re.match(r"\s+từ\b", text[whole.end() :])
+        or re.search(r"(?<!khấu )\btrừ\b", text[whole.end() :])
+    ):
+        return None
+    return True
 
 
 _PENALTY_FIGURE_IN_CLAUSE = 60
-# A penalty clause ends at a sentence or clause break or where damages start ("và bồi thường thiệt hại 200 triệu").
-_PENALTY_CLAUSE_END = re.compile(r"\.(?:\s|$)|[;\n]|\bbồi thường\b|\bnhưng\b|\btuy nhiên\b")
+# A penalty clause ends at a sentence break or where damages start ("và bồi thường thiệt hại 200 triệu"). It
+# does not end at "nhưng": "phạt 50 triệu, nhưng tái phạm là 150 triệu" still states a 150 million penalty.
+_PENALTY_CLAUSE_END = re.compile(r"\.(?:\s|$)|[;\n]|\bbồi thường\b")
 
 
 def extract_contract_penalty(text: str) -> ContractPenaltyFacts:

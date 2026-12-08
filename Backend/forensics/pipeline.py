@@ -47,30 +47,39 @@ def _applies(evaluation: Evaluation) -> bool:
     )
 
 
+def _left_ms(deadline: float) -> int:
+    return max(0, int((deadline - time.monotonic()) * 1000))
+
+
 class AuditPipeline:
     def __init__(self, settings: Settings) -> None:
         self._parser = SemanticParser(settings)
         self._timeout_ms = settings.z3_timeout_ms
 
-    def _judge(self, parsed: ParseOutcome) -> Section:
-        evaluation = evaluate(parsed.scenario, parsed.facts, self._timeout_ms)
+    def _judge(self, parsed: ParseOutcome, deadline: float) -> Section:
+        evaluation = evaluate(parsed.scenario, parsed.facts, _left_ms(deadline))
         facts = parsed.facts
         unconfirmed = False
-        # LLM-proposed facts may raise a violation or a question, but not clear a text on their own.
+        # LLM-proposed facts may raise a violation or a question, but not clear a text on their own: when the
+        # keyword facts alone prove a violation, that stands; when they leave it open, the answer is a question.
         if evaluation.status == Status.COMPLIANT and parsed.keyword_facts not in (None, parsed.facts):
-            by_keywords = evaluate(parsed.scenario, parsed.keyword_facts, self._timeout_ms)
+            by_keywords = evaluate(parsed.scenario, parsed.keyword_facts, _left_ms(deadline))
             if by_keywords.status != Status.COMPLIANT:
-                evaluation, facts, unconfirmed = by_keywords, parsed.keyword_facts, True
-                evaluation.status = Status.NEEDS_REVIEW
+                evaluation, facts = by_keywords, parsed.keyword_facts
+                if evaluation.status != Status.VIOLATION:
+                    evaluation.status, unconfirmed = Status.NEEDS_REVIEW, True
         known = facts.model_dump(exclude_none=True) if facts is not None else {}
         return Section(evaluation, known, unconfirmed)
 
     def run(self, text: str) -> AuditOutcome:
         started = time.perf_counter()
         parsed = self._parser.parse(text)
-        judged = [self._judge(p) for p in parsed]
+        # One solver budget for the whole request, however many scenarios it names.
+        deadline = time.monotonic() + self._timeout_ms / 1000
+        judged = [self._judge(p, deadline) for p in parsed]
         sections = [s for s in judged if _applies(s.evaluation)] or judged[:1]
         status = min((s.evaluation.status for s in sections), key=_SEVERITY.index)
+        deciding = next(s for s in sections if s.evaluation.status == status)
 
         confidence = min(s.evaluation.coverage(set(s.facts)) if s.evaluation.results else 1.0 for s in sections)
         llm_confidence = [p.llm_confidence for p in parsed if p.llm_confidence is not None]
@@ -81,7 +90,7 @@ class AuditPipeline:
             (f, fact_question(s.evaluation.scenario, f)): None for s in sections for f in s.evaluation.missing_facts
         }
         outcome = AuditOutcome(
-            scenario=sections[0].evaluation.scenario.value,
+            scenario=deciding.evaluation.scenario.value,
             status=status.value,
             violations=[
                 {

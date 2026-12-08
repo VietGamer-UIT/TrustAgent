@@ -52,8 +52,9 @@ def test_wording_that_only_looks_negated(pipeline, text):
 def test_a_negation_of_the_next_word_does_not_negate_the_keyword():
     facts = extract_data_protection("dữ liệu vân tay được mã hóa không đầy đủ")
     assert facts.has_security_measures is False
+    # The negation belongs to "cho ... xem"; it must never read as "no access control". Unsure is allowed.
     facts = extract_data_protection("ứng dụng có phân quyền không cho nhân viên xem vân tay")
-    assert facts.has_access_control is True
+    assert facts.has_access_control is not False
 
 
 @pytest.mark.parametrize(
