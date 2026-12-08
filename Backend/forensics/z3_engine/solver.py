@@ -18,6 +18,7 @@ Key Design Decisions:
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from typing import Any
 
@@ -32,6 +33,10 @@ from .models import (
 from .rules.base_rule import BusinessRule
 
 logger = logging.getLogger(__name__)
+
+# Z3's Python API shares one global context and is not thread-safe. Checks run in worker threads
+# (api.deps), and a timed-out thread keeps running, so every use of Z3 goes through this lock.
+Z3_LOCK = threading.Lock()
 
 
 class TrustAgentSolver:
@@ -101,6 +106,15 @@ class TrustAgentSolver:
         Returns:
             VerificationResult with status, violations, and timing info
         """
+        with Z3_LOCK:
+            return self._verify(data, rule_names, dynamic_thresholds)
+
+    def _verify(
+        self,
+        data: dict[str, Any],
+        rule_names: list[str] | None,
+        dynamic_thresholds: dict[str, int] | None,
+    ) -> VerificationResult:
         start_time = time.perf_counter()
 
         # Determine which rules to check
