@@ -434,11 +434,6 @@ class ParseResult(BaseModel):
     )
     vn_contract_penalty: ParsedVNContractPenalty | None = Field(default=None)
 
-    parse_error: str | None = Field(
-        default=None,
-        description="Thông báo lỗi nếu parse thất bại",
-    )
-
     def to_z3_data(self) -> dict:
         """Chuyển kết quả parse thành dict để đưa vào Z3 verification."""
         _exclude = {"confidence", "raw_input", "description"}
