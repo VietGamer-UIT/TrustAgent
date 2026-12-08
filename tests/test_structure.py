@@ -131,6 +131,25 @@ def test_commits_carry_no_tool_attribution():
     assert offenders == []
 
 
+_SUBJECT = re.compile(r"^(feat|fix|refactor|docs|test|chore|ci|build|perf|style)(\([a-z0-9-]+\))?: \S")
+
+
+def test_commit_subjects_follow_the_convention():
+    probe = subprocess.run(["git", "cat-file", "-e", REFACTOR_FLOOR], cwd=ROOT, capture_output=True)
+    if probe.returncode != 0:
+        pytest.fail(f"history before {REFACTOR_FLOOR} is missing; clone with full history (fetch-depth: 0)")
+    subjects = subprocess.run(
+        ["git", "log", f"{REFACTOR_FLOOR}..HEAD", "--no-merges", "--format=%s"],
+        cwd=ROOT,
+        capture_output=True,
+        check=True,
+        text=True,
+        encoding="utf-8",
+    ).stdout.splitlines()
+    offenders = [s for s in subjects if not _SUBJECT.match(s)]
+    assert offenders == [], "commit subjects must read 'type(scope): subject', e.g. 'fix(api): ...'"
+
+
 def _example_vars(path: Path) -> set[str]:
     return set(re.findall(r"^([A-Z][A-Z0-9_]*)=", path.read_text(encoding="utf-8"), re.M))
 

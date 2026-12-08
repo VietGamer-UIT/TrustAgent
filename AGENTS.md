@@ -10,9 +10,7 @@ TrustAgent đối chiếu mô tả nghiệp vụ tiếng Việt của doanh nghi
 - Có lệnh hay quy ước mới thì sửa file này trong cùng thay đổi.
 
 ## Nguyên tắc kỹ thuật
-- LLM chỉ trích dữ kiện. Kết luận do `Backend/forensics/rules/` (Z3) đưa ra, chạy offline được.
-- Mô tả người dùng và output LLM là input không tin cậy: validate bằng model Pydantic trong `forensics/facts.py`.
-- Thiếu dữ kiện thì kết luận `needs_review` kèm câu hỏi, không mặc định tuân thủ.
+- LLM chỉ đề xuất dữ kiện. Kết luận do `Backend/forensics/rules/` (Z3) đưa ra, chạy offline được.
 - Identifier, log, commit bằng tiếng Anh; thông điệp cho người dùng bằng tiếng Việt.
 - Thêm hoặc sửa quy tắc luật: dùng skill `add-legal-rule`.
 
@@ -38,7 +36,6 @@ Biến môi trường: `.env.example` và `Frontend/.env.local.example`. Docker:
 ## Git
 - Nhánh `feature/`, `fix/`, `refactor/`, `chore/` + tên ngắn.
 - Vào `main` qua PR khi CI xanh. Không force-push, không viết lại lịch sử đã push.
-- Commit `type(scope): subject` bằng tiếng Anh.
 
 ## Ranh giới
 Không bao giờ:
