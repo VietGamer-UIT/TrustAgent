@@ -1,0 +1,12 @@
+# Direct runtime dependencies of the API. Compile with:
+#   uv pip compile requirements.in -o requirements.txt --python-version 3.11
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+sqlalchemy[asyncio]
+aiosqlite
+asyncpg
+z3-solver
+google-genai
+python-multipart
