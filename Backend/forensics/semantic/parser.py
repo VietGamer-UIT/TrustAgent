@@ -12,12 +12,14 @@ import json
 import logging
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 
 from pydantic import ValidationError
 
 from forensics.config import Settings
 from forensics.llm import LLMUnavailable, generate_json
 
+from .money import find_amounts
 from .schemas import (
     SCENARIO_MODELS,
     ParsedVNBond,
@@ -32,20 +34,26 @@ from .schemas import (
 
 logger = logging.getLogger(__name__)
 
-# A number starts at a boundary and is bounded in size, so absurd inputs are ignored instead of overflowing.
-_MONEY_RE = re.compile(
-    r"(?<![\d.,])(\d{1,15}(?:[.,]\d{1,3}){0,6})(?![\d.,]*\d)\s*(tỷ|tỉ|triệu|nghìn|ngàn|đồng|vnđ|vnd|billion|million)"
-)
-_UNIT = {"tỷ": 10**9, "tỉ": 10**9, "billion": 10**9, "triệu": 10**6, "million": 10**6, "nghìn": 10**3, "ngàn": 10**3}
+# Float fields (billion / million VND) are capped so a absurd amount stays finite; the cap is far above any
+# real figure, so comparisons against legal thresholds keep their meaning.
+_FLOAT_CAP_VND = 10**30
 
 
-def _to_vnd(number: str, unit: str) -> int:
-    """'1,5' tỷ -> 1_500_000_000; '60.000.000' đồng -> 60_000_000; '1.500' triệu -> 1_500_000_000."""
-    if unit not in _UNIT:
-        return int(re.sub(r"[.,]", "", number))
-    if re.fullmatch(r"\d{1,3}(\.\d{3})+", number):  # dot as thousands separator
-        number = number.replace(".", "")
-    return round(float(number.replace(",", ".")) * _UNIT[unit])
+def _scaled(vnd: int, unit: int) -> float:
+    return min(vnd, _FLOAT_CAP_VND) / unit
+
+
+def _amount_after(text: str, pattern: str, window: int = 30) -> int | None:
+    """First money amount starting within `window` characters after a keyword match."""
+    m = re.search(pattern, text)
+    if not m:
+        return None
+    return next((a.vnd for a in find_amounts(text) if m.end() <= a.start <= m.end() + window), None)
+
+
+# Words that clearly belong to another scenario even when a contract with a penalty clause is described.
+_CONTRACT_YIELDS_TO = ("trái phiếu", "thuế", "dữ liệu", "vân tay", "sinh trắc", "khuôn mặt", "mống mắt")
+_PENALTY_FIGURE_RE = re.compile(r"phạt.{0,60}?(?:\d\s*%|\d\s*(?:tỷ|tỉ|triệu|tr\b|nghìn|ngàn|đồng|vnđ|vnd|đ\b))")
 
 
 class KeywordParser:
@@ -206,6 +214,12 @@ class KeywordParser:
     def detect_scenario(self, user_input: str) -> ScenarioType:
         text = user_input.lower()
 
+        # A contract with a concrete penalty figure is a contract case unless the text names a more specific
+        # field (bonds, tax, data). Generic words like "khách hàng" or "nhân viên" must not pull it elsewhere.
+        is_contract = "hợp đồng" in text and "phạt" in text
+        if is_contract and _PENALTY_FIGURE_RE.search(text) and not any(w in text for w in _CONTRACT_YIELDS_TO):
+            return ScenarioType.VN_CONTRACT_PENALTY
+
         # Ưu tiên kiểm tra từ khoá đặc trưng nhất trước
         if any(kw in text for kw in self._TAX_REGISTER_KEYWORDS):
             return ScenarioType.VN_TAX_REGISTER
@@ -217,8 +231,7 @@ class KeywordParser:
             return ScenarioType.VN_DATA_LAW
         if any(kw in text for kw in self._DP_KEYWORDS):
             return ScenarioType.VN_DATA_PROTECTION
-        # Generic contract wording is checked last so it never hides a more specific scenario.
-        if "hợp đồng" in text and "phạt" in text:
+        if is_contract:
             return ScenarioType.VN_CONTRACT_PENALTY
 
         return ScenarioType.UNKNOWN
@@ -449,8 +462,8 @@ class KeywordParser:
     def parse_vn_bond(self, user_input: str) -> ParsedVNBond:
         """NghiDinh_200_2026.md — Trái phiếu doanh nghiệp."""
         text = user_input.lower()
-        money = _MONEY_RE.search(text)
-        amount = _to_vnd(money.group(1), money.group(2)) / 10**9 if money else 0.0
+        amounts = find_amounts(text)
+        amount = _scaled(amounts[0].vnd, 10**9) if amounts else 0.0
 
         disc_match = re.search(r"(\d+)\s*ngày\s*(?:sau|công bố|thông báo)", text)
         disc_days = int(disc_match.group(1)) if disc_match else 999
@@ -517,35 +530,10 @@ class KeywordParser:
         else:
             days_overdue = 0
 
-        def parse_vietnamese_tax_amounts(t: str):
-            refund_amount = 0.0
-            debt_amount = 0.0
-            t_clean = t.lower().replace(".", "").replace(",", "")
-
-            refund_match = re.search(
-                r"(?:hoàn\s+thuế|hoàn|đề\s+nghị\s+hoàn)\s*(?:gtgt\s*)?(\d{1,15})\s*(triệu|tỷ|đ|đồng|vnd)?", t_clean
-            )
-            if refund_match:
-                val = int(refund_match.group(1))
-                unit = refund_match.group(2)
-                if unit == "tỷ":
-                    refund_amount = float(val * 1000)
-                elif unit == "triệu" or not unit:
-                    refund_amount = float(val // 1000000 if val >= 1000000 else val)
-
-            debt_match = re.search(
-                r"(?:nợ\s+thuế|nợ|chưa\s+thanh\s+toán|nợ\s+chưa\s+thanh\s+toán)\s*(?:là\s*)?(\d{1,15})\s*(triệu|tỷ|đ|đồng|vnd)?",
-                t_clean,
-            )
-            if debt_match:
-                val = int(debt_match.group(1))
-                unit = debt_match.group(2)
-                if unit == "tỷ":
-                    debt_amount = float(val * 1000)
-                elif unit == "triệu" or not unit:
-                    debt_amount = float(val // 1000000 if val >= 1000000 else val)
-
-            return refund_amount, debt_amount
+        def parse_vietnamese_tax_amounts(t: str) -> tuple[float, float]:
+            refund = _amount_after(t, "hoàn thuế|đề nghị hoàn|hoàn")
+            debt = _amount_after(t, "nợ thuế|nợ chưa thanh toán|chưa thanh toán|nợ")
+            return (_scaled(refund, 10**6) if refund else 0.0, _scaled(debt, 10**6) if debt else 0.0)
 
         refund_amt, debt_amt = parse_vietnamese_tax_amounts(text)
 
@@ -660,24 +648,33 @@ class KeywordParser:
         """LuatThuongMai_2005_Dieu301.md — penalty cap (8%).
 
         Value: the amount right after "trị giá"/"giá trị", else the first amount that is not the penalty.
-        Penalty: the first amount (or percentage of the value) within 60 characters after "phạt".
+        Penalty: whichever comes first within 60 characters after "phạt": a percentage (of the value) or an
+        amount other than the value. "không phạt" means no penalty.
         """
         text = user_input.lower()
-        amounts = [(m.start(), m.end(), _to_vnd(m.group(1), m.group(2))) for m in _MONEY_RE.finditer(text)]
-        phat = text.find("phạt")
-        penalty_amt = next((a for start, _, a in amounts if phat >= 0 and phat < start <= phat + 60), None)
+        amounts = find_amounts(text)
+        anchor = re.search(r"trị giá|giá trị", text)
+        value_amt = next((a for a in amounts if anchor.end() <= a.start <= anchor.end() + 25), None) if anchor else None
 
-        value = 0
-        anchor = re.search(r"(?:trị giá|giá trị)", text)
-        if anchor:
-            value = next((a for start, _, a in amounts if anchor.end() <= start <= anchor.end() + 20), 0)
-        if not value:
-            value = next((a for _, _, a in amounts if a != penalty_amt), 0)
+        penalty_amt = None
+        pct = None
+        phat = re.search(r"phạt", text)
+        if phat and not re.search(r"(?:không|chưa)\s+(?:có\s+)?(?:điều\s+khoản\s+)?phạt", text):
+            window = phat.end() + 60
+            penalty_amt = next((a for a in amounts if phat.end() <= a.start <= window and a != value_amt), None)
+            pct = re.compile(r"(?<![\d.,])(\d+(?:[.,]\d+)?)\s*%").search(text, phat.end(), window)
+            if pct and penalty_amt and penalty_amt.start < pct.start():
+                pct = None
+            if pct:
+                penalty_amt = None
 
-        penalty = penalty_amt or 0
-        pct = re.search(r"phạt[^%]{0,40}?(\d{1,3}(?:[.,]\d{1,4})?)\s*%", text) if phat >= 0 else None
-        if pct and value and penalty_amt is None:
-            penalty = round(value * float(pct.group(1).replace(",", ".")) / 100)
+        if value_amt is None:
+            value_amt = next((a for a in amounts if a != penalty_amt), None)
+        value = value_amt.vnd if value_amt else 0
+        if pct:
+            penalty = int(Decimal(value) * Decimal(pct.group(1).replace(",", ".")) / 100)
+        else:
+            penalty = penalty_amt.vnd if penalty_amt else 0
         return ParsedVNContractPenalty(
             contract_value_vnd=value,
             penalty_amount_vnd=penalty,
