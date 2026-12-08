@@ -1,21 +1,15 @@
 /** @type {import('next').NextConfig} */
+const securityHeaders = [
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'X-Frame-Options', value: 'DENY' },
+  { key: 'Referrer-Policy', value: 'no-referrer' },
+]
+
 const nextConfig = {
   poweredByHeader: false,
-  async rewrites() {
-    const backend =
-      process.env.BACKEND_URL ||
-      process.env.NEXT_PUBLIC_BACKEND_URL ||
-      'http://backend:8000'
-    return [
-      {
-        source: '/api/v1/:path*',
-        destination: `${backend}/api/v1/:path*`,
-      },
-      {
-        source: '/health',
-        destination: `${backend}/health`,
-      },
-    ]
+  // /api/v1/* is served by app/api/v1/[...path]/route.ts, which adds the API key on the server.
+  async headers() {
+    return [{ source: '/:path*', headers: securityHeaders }]
   },
 }
 
