@@ -7,13 +7,34 @@ import { NextRequest } from 'next/server'
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
-const MAX_BODY_CHARS = 16_000
+// 2000 characters of escaped Vietnamese JSON fit well under this.
+const MAX_BODY_BYTES = 32_000
 
 const ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ['POST', /^forensics\/verify$/],
   ['GET', /^forensics\/audit$/],
   ['GET', /^forensics\/audit\/[0-9a-f-]{36}$/],
 ]
+
+/** Read the body, stopping as soon as it passes maxBytes (null) so memory stays bounded. */
+async function readCapped(req: NextRequest, maxBytes: number): Promise<string | null> {
+  if (Number(req.headers.get('content-length') ?? 0) > maxBytes) return null
+  if (!req.body) return ''
+  const reader = req.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > maxBytes) {
+      await reader.cancel()
+      return null
+    }
+    chunks.push(value)
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks))
+}
 
 function json(status: number, detail: string) {
   return Response.json({ detail }, { status, headers: { 'Cache-Control': 'no-store' } })
@@ -55,8 +76,9 @@ async function forward(req: NextRequest, { params }: { params: Promise<{ path: s
   if (req.method !== 'GET') {
     const rejected = crossSiteRejection(req)
     if (rejected) return rejected
-    body = await req.text()
-    if (body.length > MAX_BODY_CHARS) return json(413, 'Dữ liệu gửi lên quá lớn.')
+    const capped = await readCapped(req, MAX_BODY_BYTES)
+    if (capped === null) return json(413, 'Dữ liệu gửi lên quá lớn.')
+    body = capped
   }
 
   const target = new URL(`/api/v1/${subpath}`, backend)

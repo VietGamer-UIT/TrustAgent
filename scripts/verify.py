@@ -287,6 +287,10 @@ def _frontend_e2e(npm: str, fe: Path, password: str) -> None:
             )[0]
             == 502,
             "unlisted route -> 404": _request("POST", f"{base}/api/v1/audit", body, as_json)[0] == 404,
+            "oversized POST -> 413": _request("POST", verify_url, b'{"user_input":"' + b"a" * 40_000 + b'"}', as_json)[
+                0
+            ]
+            == 413,
         }
     finally:
         proc.terminate()
