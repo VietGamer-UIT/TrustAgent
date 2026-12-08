@@ -123,6 +123,8 @@ def step_smoke_and_pip_check() -> None:
             DATABASE_URL=f"sqlite+aiosqlite:///{(Path(tmp) / 'smoke.db').as_posix()}",
             APP_ENV="development",
             ALLOW_INSECURE_DEV="true",
+            # Explicit values win over a local .env, so the smoke test never calls Gemini.
+            TRUSTAGENT_LLM_EXTRACTION="false",
             PYTHONPATH="",
         )
         log = open(Path(tmp) / "server.log", "w+", encoding="utf-8")  # noqa: SIM115
@@ -142,11 +144,18 @@ def step_smoke_and_pip_check() -> None:
                     break
                 except OSError:
                     time.sleep(0.5)
-            body_status, body = _http(
-                "POST",
-                f"{base}/api/v1/forensics/verify",
-                json.dumps({"user_input": "Phát hành trái phiếu 100 tỷ, chưa kiểm toán BCTC"}).encode(),
-            )
+            if status != 200:
+                record("smoke", "FAIL", "server did not answer /health")
+                return
+            try:
+                body_status, body = _http(
+                    "POST",
+                    f"{base}/api/v1/forensics/verify",
+                    json.dumps({"user_input": "Phát hành trái phiếu 100 tỷ, chưa kiểm toán BCTC"}).encode(),
+                )
+            except OSError as exc:
+                record("smoke", "FAIL", f"verify request failed: {exc}")
+                return
             ok = status == 200 and body_status == 200 and b"z3_status" in body
             record("smoke", "PASS" if ok else "FAIL", f"health={status} verify={body_status}")
         finally:
