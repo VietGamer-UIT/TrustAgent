@@ -18,7 +18,7 @@ TrustAgent đang ở giai đoạn thử nghiệm với một vài doanh nghiệp
 
 ### Dữ liệu người dùng nhập
 
-- Trước khi lưu, ghi log hay gửi cho mô hình ngôn ngữ, đoạn mô tả đi qua `redact_pii()`. Hàm này thay email, số tài khoản ngân hàng (dãy số đứng sau "STK", "TK" hoặc "tài khoản"), số CMND (sau chữ "CMND"), số CCCD 12 chữ số, số điện thoại di động và cố định bằng `[EMAIL]`, `[ACCOUNT]`, `[ID]`, `[PHONE]`. Dãy số theo sau là đơn vị tiền hoặc dấu % được giữ nguyên, vì đó là số tiền mà quy tắc pháp lý cần.
+- Trước khi lưu, ghi log hay gửi cho mô hình ngôn ngữ, đoạn mô tả đi qua `redact_pii()`. Hàm này thay email, số tài khoản ngân hàng (dãy số đứng sau "STK", "TK" hoặc "tài khoản"), số CMND (sau chữ "CMND"), số CCCD 12 chữ số, số điện thoại di động và cố định bằng `[EMAIL]`, `[ACCOUNT]`, `[ID]`, `[PHONE]`. Hàm không đụng vào chỗ nào mà bộ đọc số tiền của quy tắc (`find_amounts`) nhận là số tiền, chẳng hạn `200.000.000,00 đồng`, `30 tr`, `84 500 000 000 đồng`, nên việc ẩn thông tin không làm đổi số tiền mà quy tắc đọc được. Số có chữ 0 đứng đầu như `0912345678 đồng` không được coi là số tiền. Chữ số toàn chiều rộng (`０９１２…`) chưa được nhận ra.
 - Log mức INFO không chứa nội dung người dùng nhập.
 - Lỗi không lường trước trả về 500 với một câu chung và `request_id`. Traceback chỉ nằm trong log máy chủ ở mức ERROR, và thông điệp lỗi trong đó có thể chứa một phần văn bản đã ẩn thông tin.
 
@@ -27,21 +27,21 @@ TrustAgent đang ở giai đoạn thử nghiệm với một vài doanh nghiệp
 | Giới hạn | Mặc định | Biến môi trường |
 | --- | --- | --- |
 | Kích thước request | 64 KB | `MAX_REQUEST_BYTES` |
-| File tải lên (luồng cũ) | 5 MB | `UPLOAD_MAX_BYTES` |
+| File tải lên (luồng cũ) | 1 MB | `UPLOAD_MAX_BYTES` |
 | Số request mỗi tenant | 60 mỗi phút | `RATE_LIMIT_PER_MINUTE` |
 | Thời gian một lần kiểm tra | 30 giây | `REQUEST_TIMEOUT_S` |
 | Gọi Gemini | 20 giây | `LLM_TIMEOUT_S` |
 | Bộ giải Z3 | 5 giây | `Z3_TIMEOUT_MS` |
 
-Vượt giới hạn thì nhận 413, 429 (kèm `Retry-After`) hoặc 504. Việc gọi Z3 và Gemini chạy trong luồng riêng, nên một lần kiểm tra chậm không chặn các request khác. Z3 không an toàn khi nhiều luồng dùng cùng lúc, vì vậy mỗi tiến trình chỉ chạy một lần giải Z3 tại một thời điểm.
+Vượt giới hạn thì nhận 413, 429 (kèm `Retry-After`) hoặc 504. Việc gọi Z3, gọi Gemini và đọc hóa đơn XML ở luồng cũ đều chạy trong luồng riêng dưới thời hạn `REQUEST_TIMEOUT_S`, nên một lần kiểm tra chậm không chặn các request khác. Z3 không an toàn khi nhiều luồng dùng cùng lúc, vì vậy mỗi tiến trình chỉ chạy một lần giải Z3 tại một thời điểm.
 
 Luồng tải chứng từ cũ chỉ bật khi `ENABLE_LEGACY_DOCUMENT_FLOW=true`. Nó chỉ nhận file `.xml` có MIME `application/xml` hoặc `text/xml`, lưu dưới tên do máy chủ sinh trong thư mục tạm và xóa thư mục đó sau khi xử lý xong. Tên file người dùng gửi không bao giờ thành đường dẫn lưu.
 
 ### Giao diện web
 
 - Trình duyệt không giữ API key. Trình duyệt gọi `/api/v1/...` của chính máy chủ Next.js; route handler phía server thêm key từ `BACKEND_API_KEY` rồi chuyển tiếp. Route này chỉ cho qua ba đường dẫn mà giao diện dùng: tạo một lần kiểm tra, xem danh sách audit, xem một bản ghi.
-- Cả trang web nằm sau basic auth (`BASIC_AUTH_USER`, `BASIC_AUTH_PASSWORD`). Khi chạy `next start` mà thiếu hai biến này, trang trả 503 thay vì mở cửa.
-- Trình duyệt tự gửi thông tin basic auth kể cả khi một trang web khác gửi form tới TrustAgent. Vì vậy route chuyển tiếp chỉ nhận request ghi có `Content-Type: application/json`, và từ chối request có `Sec-Fetch-Site` khác `same-origin` hoặc có `Origin` của tên miền khác.
+- Mọi trang và route `/api/v1/...` của giao diện nằm sau basic auth (`BASIC_AUTH_USER`, `BASIC_AUTH_PASSWORD`). File JS và CSS tĩnh trong `/_next/static` tải được mà không cần đăng nhập; chúng không chứa key, và `scripts/verify.py` kiểm tra điều đó. Khi chạy `next start` mà thiếu hai biến này, trang trả 503 thay vì mở cửa.
+- Trình duyệt tự gửi thông tin basic auth kể cả khi một trang web khác gửi form tới TrustAgent. Vì vậy route chuyển tiếp chỉ nhận request ghi có `Content-Type: application/json`, và từ chối request có `Sec-Fetch-Site` khác `same-origin` hoặc có `Origin` của tên miền khác. Phép so `Origin` dùng header `Host`, nên nếu đặt reverse proxy phía trước thì proxy phải giữ nguyên `Host`. Thân request quá 32 KB bị trả 413 ngay khi đọc tới giới hạn.
 - Không trang nào được lưu ở cache dùng chung: trang web và mọi phản hồi API đều có `Cache-Control: no-store`.
 - `scripts/verify.py` build giao diện với key giả rồi tìm key đó trong mọi file trình duyệt tải về; tìm thấy là bước kiểm tra thất bại. Sau đó nó chạy giao diện thật và thử basic auth, các trường hợp chặn ở trên và route ngoài danh sách.
 
