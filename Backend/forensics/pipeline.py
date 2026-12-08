@@ -7,6 +7,7 @@ own; the overall status is the worst of the scenarios whose rules actually apply
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -20,6 +21,13 @@ from forensics.semantic.parser import ParseOutcome, SemanticParser
 logger = logging.getLogger(__name__)
 
 _SEVERITY = [Status.VIOLATION, Status.NEEDS_REVIEW, Status.COMPLIANT, Status.OUT_OF_SCOPE]
+# Words that often mark an exception, a reversal or a partial measure ("ngoại trừ", "đã tắt", "bị từ chối",
+# "mỗi ngày", "bản nháp"). The keyword parser reads many of them, not all; a compliant verdict on a text that
+# holds one is reported as needs review, never as compliant. "riêng lẻ" and "khấu trừ" are ordinary terms.
+_DOUBT = re.compile(
+    r"\b(?:ngoại trừ|riêng(?! lẻ)|(?<!khấu )trừ|(?<!tóm )tắt|gỡ|ngưng|ngừng|vô hiệu|từ chối|thu hồi|bản nháp"
+    r"|dự thảo|mỗi|một phần|thì chưa|không đủ điều kiện|hết hạn)\b"
+)
 
 
 @dataclass
@@ -56,7 +64,7 @@ class AuditPipeline:
         self._parser = SemanticParser(settings)
         self._timeout_ms = settings.z3_timeout_ms
 
-    def _judge(self, parsed: ParseOutcome, deadline: float) -> Section:
+    def _judge(self, parsed: ParseOutcome, deadline: float, doubt: str) -> Section:
         evaluation = evaluate(parsed.scenario, parsed.facts, _left_ms(deadline))
         facts = parsed.facts
         unconfirmed = False
@@ -70,15 +78,20 @@ class AuditPipeline:
             elif evaluation.status == Status.COMPLIANT and by_keywords.status != Status.COMPLIANT:
                 evaluation, facts = by_keywords, parsed.keyword_facts
                 evaluation.status, unconfirmed = Status.NEEDS_REVIEW, True
+        if evaluation.status == Status.COMPLIANT and doubt:
+            evaluation.status = Status.NEEDS_REVIEW
+        else:
+            doubt = ""
         known = facts.model_dump(exclude_none=True) if facts is not None else {}
-        return Section(evaluation, known, unconfirmed)
+        return Section(evaluation, known, unconfirmed, doubt)
 
     def run(self, text: str) -> AuditOutcome:
         started = time.perf_counter()
         parsed = self._parser.parse(text)
         # One solver budget for the whole request, however many scenarios it names.
         deadline = time.monotonic() + self._timeout_ms / 1000
-        judged = [self._judge(p, deadline) for p in parsed]
+        found = _DOUBT.search(text.lower())
+        judged = [self._judge(p, deadline, found.group(0) if found else "") for p in parsed]
         sections = [s for s in judged if _applies(s.evaluation)] or judged[:1]
         status = min((s.evaluation.status for s in sections), key=_SEVERITY.index)
         deciding = next(s for s in sections if s.evaluation.status == status)
