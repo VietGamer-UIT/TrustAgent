@@ -43,7 +43,12 @@ def _spawn(cmd: list[str], cwd: Path, env: dict[str, str], log: Path) -> int:
     flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
     out = log.open("w", encoding="utf-8")
     proc = subprocess.Popen(
-        cmd, cwd=cwd, env={**os.environ, **env}, stdout=out, stderr=subprocess.STDOUT, creationflags=flags,
+        cmd,
+        cwd=cwd,
+        env={**os.environ, **env},
+        stdout=out,
+        stderr=subprocess.STDOUT,
+        creationflags=flags,
         start_new_session=os.name != "nt",
     )
     return proc.pid
@@ -122,7 +127,9 @@ def launch(args: argparse.Namespace) -> int:
             print("SKIPPED: npm not installed, no frontend")
         else:
             if not (fe / ".next" / "BUILD_ID").exists():
-                subprocess.run([npm, "run", "build"], cwd=fe, check=True, env={**os.environ, "BACKEND_URL": state["api"]})
+                subprocess.run(
+                    [npm, "run", "build"], cwd=fe, check=True, env={**os.environ, "BACKEND_URL": state["api"]}
+                )
             ui_port = _free_port()
             state["ui"] = f"http://127.0.0.1:{ui_port}"
             state["ui_user"], state["ui_password"] = "verify", secrets.token_urlsafe(16)
@@ -152,7 +159,9 @@ def doctor(args: argparse.Namespace) -> int:
         status, _, _ = _http("GET", f"{state['api']}/docs")
         print(f"api  /docs -> {status} (production mode expects 404)")
         ok &= status == 404
-        status, _, _ = _http("GET", f"{state['api']}/api/v1/forensics/audit", headers={"X-API-Key": state["keys"]["acme"]})
+        status, _, _ = _http(
+            "GET", f"{state['api']}/api/v1/forensics/audit", headers={"X-API-Key": state["keys"]["acme"]}
+        )
         print(f"api  key acme -> {status}")
         ok &= status == 200
         if "ui" in state:
@@ -200,8 +209,12 @@ def call(args: argparse.Namespace) -> int:
     if args.save:
         shown = {k: ("<redacted>" if k.lower() in ("x-api-key", "authorization") else v) for k, v in headers.items()}
         record = {
-            "request": {"method": args.method.upper(), "url": base + path, "headers": shown,
-                        "body": body.decode("utf-8") if body else None},
+            "request": {
+                "method": args.method.upper(),
+                "url": base + path,
+                "headers": shown,
+                "body": body.decode("utf-8") if body else None,
+            },
             "response": {"status": status, "headers": resp_headers, "body": text},
         }
         out = d / "evidence" / f"{args.save}.json"
