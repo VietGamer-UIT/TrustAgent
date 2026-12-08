@@ -216,8 +216,28 @@ def step_frontend() -> None:
         record("frontend build", "SKIPPED", "SKIPPED: npm not installed")
         return
     fe = ROOT / "Frontend"
-    ok = run([npm, "ci", "--no-audit", "--no-fund"], cwd=fe) == 0 and run([npm, "run", "build"], cwd=fe) == 0
+    # Build with sentinel server-only secrets, then prove none of them reached anything the browser receives.
+    sentinels = {name: f"sentinel-{secrets.token_hex(16)}" for name in ("BACKEND_API_KEY", "BASIC_AUTH_PASSWORD")}
+    env = {**os.environ, **sentinels, "BACKEND_URL": "http://127.0.0.1:9", "BASIC_AUTH_USER": "verify"}
+    ok = run([npm, "ci", "--no-audit", "--no-fund"], cwd=fe) == 0 and run([npm, "run", "build"], cwd=fe, env=env) == 0
     record("frontend build", "PASS" if ok else "FAIL")
+    if not ok:
+        record("client bundle has no secrets", "FAIL", "build failed, nothing to scan")
+        return
+    leaks = sorted(
+        f"{name} in {path.relative_to(fe)}"
+        for path in _browser_files(fe / ".next")
+        for name, value in sentinels.items()
+        if value.encode() in path.read_bytes()
+    )
+    record("client bundle has no secrets", "FAIL" if leaks else "PASS", "; ".join(leaks))
+
+
+def _browser_files(next_dir: Path):
+    """Everything the browser can download: static chunks plus prerendered HTML/RSC payloads."""
+    yield from (p for p in (next_dir / "static").rglob("*") if p.is_file())
+    for pattern in ("*.html", "*.rsc", "*.body"):
+        yield from (next_dir / "server" / "app").rglob(pattern)
 
 
 def main() -> int:
