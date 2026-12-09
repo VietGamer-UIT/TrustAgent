@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -212,3 +213,32 @@ def test_readmes_state_the_real_rule_count_and_accuracy_gate():
     assert stated and set(stated) == {str(len(ALL_CHECKS))}, stated
     assert f"below {gate}" in en and f"({gate.replace('.', ',')})" in vi
     assert f"of {cases} are correct" in en and f"/{cases} ca" in vi
+
+
+# A *.onrender.com name is first come, first served: once a service is deleted, someone else can take it.
+_FIXED_RENDER_HOST = re.compile(r"\b[a-z0-9][a-z0-9-]*\.onrender\.com\b")
+
+
+def test_no_fixed_render_host_is_written_into_the_repo():
+    # docs/HANDOFF.md explains which address must not be used; nothing else may name one.
+    hits = [
+        path
+        for path in tracked_files()
+        if path != "docs/HANDOFF.md"
+        and _FIXED_RENDER_HOST.search((ROOT / path).read_bytes().decode("utf-8", errors="ignore"))
+    ]
+    assert hits == []
+
+
+def test_blueprint_leaves_the_backend_url_to_the_dashboard():
+    blueprint = (ROOT / "render.yaml").read_text(encoding="utf-8")
+    entry = re.search(r"- key: BACKEND_URL\n(\s+)(\w+:.*)", blueprint)
+    assert entry is not None and entry.group(2).strip() == "sync: false"
+    assert not re.search(r"^\s*fromService:", blueprint, re.MULTILINE)
+
+
+def test_smoke_script_needs_an_explicit_url():
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "smoke_prod.py"), "--wait", "0"], capture_output=True, text=True
+    )
+    assert result.returncode == 2 and "base_url" in result.stderr

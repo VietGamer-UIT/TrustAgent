@@ -271,6 +271,13 @@ def _frontend_e2e(npm: str, fe: Path, password: str) -> None:
     verify_url = f"{base}/api/v1/forensics/verify"
     body = json.dumps({"user_input": "Hợp đồng trị giá 500 triệu, phạt 60 triệu"}).encode()
     as_json = {**auth, "Content-Type": "application/json"}
+    refusals = {
+        # Empty, not absent: Next.js would fill an absent variable from a local Frontend/.env* file.
+        "refuses to start without BACKEND_URL": _refuses_to_start(npm, fe, {**env, "BACKEND_URL": ""}),
+        "refuses to start with http to a public host": _refuses_to_start(
+            npm, fe, {**env, "BACKEND_URL": "http://api.example.com"}
+        ),
+    }
     proc = subprocess.Popen([npm, "start"], cwd=fe, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         if not _wait_for(f"{base}/healthz"):
@@ -307,8 +314,20 @@ def _frontend_e2e(npm: str, fe: Path, password: str) -> None:
         }
     finally:
         _stop_tree(proc)
-    failed = [name for name, ok in checks.items() if not ok]
+    failed = [name for name, ok in {**refusals, **checks}.items() if not ok]
     record("frontend e2e", "FAIL" if failed else "PASS", "; ".join(failed))
+
+
+def _refuses_to_start(npm: str, fe: Path, env: dict[str, str]) -> bool:
+    """True when `next start` exits with an error on its own instead of serving."""
+    proc = subprocess.Popen([npm, "start"], cwd=fe, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        return proc.wait(timeout=60) != 0
+    except subprocess.TimeoutExpired:
+        return False
+    finally:
+        if proc.poll() is None:
+            _stop_tree(proc)
 
 
 def _stop_tree(proc: subprocess.Popen) -> None:

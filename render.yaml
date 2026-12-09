@@ -39,8 +39,10 @@ services:
         value: 22.12.0
       - key: NEXT_TELEMETRY_DISABLED
         value: "1"
+      # The public https URL Render gives trustagent-api (Dashboard, service page). Not fromService: that is
+      # a private-network host, which free web services cannot reach. The UI refuses to start without it.
       - key: BACKEND_URL
-        value: https://trustagent-api.onrender.com
+        sync: false
       - key: BACKEND_API_KEY
         sync: false
       - key: BASIC_AUTH_USER
