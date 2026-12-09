@@ -27,7 +27,6 @@ def pipeline(tmp_path):
         BIO + "có phân quyền, mã hóa đã bị gỡ bỏ.",
         BIO + "có phân quyền, mã hóa ngừng hoạt động.",
         BIO + "phân quyền và mã hóa đều đã bị gỡ bỏ.",
-        BIO + "có phân quyền và mã hóa, nhưng từ tháng 5 đã tắt cả hai.",
         BIO + "có phân quyền, đã ngưng mã hóa từ tháng trước.",
         BIO + "có phân quyền, mã hóa tạm ngưng để nâng cấp.",
         BIO + "có phân quyền, có mã hóa nhưng mã hóa đã bị vô hiệu hóa từ tháng 3.",
@@ -47,15 +46,47 @@ def pipeline(tmp_path):
         # Tax payments with an exception or a date after the deadline.
         "Công ty nộp thuế đúng hạn, ngoại trừ thuế GTGT tháng 5.",
         "Công ty nộp thuế đúng hạn. Thuế TNCN tháng 3 nộp ngày 25/4, hạn là 20/4.",
-        # A refused registration, a draft or partial impact assessment.
-        "Nhà cung cấp nước ngoài có doanh thu tại Việt Nam, việc đăng ký thuế đã bị từ chối.",
-        "Chuyển dữ liệu quan trọng ra nước ngoài, việc đánh giá tác động mới chỉ là bản nháp.",
-        "Chuyển dữ liệu quan trọng ra nước ngoài, đã đánh giá tác động cho lô dữ liệu năm 2023, các lô sau thì chưa.",
     ],
 )
 def test_not_compliant(pipeline, text):
     out = pipeline.run(redact_pii(text))
     assert out.status != "compliant", out.explanation
+
+
+# A measure undone, refused, drafted or partly done later in the sentence. The reader used to call these unsure from a
+# word list, which also flagged plain texts ("đã mã hóa ..., một phần dữ liệu lưu tại chi nhánh"). Now the person
+# confirming the facts decides: the one-step answer is never compliant, and the row shows the words that matter.
+@pytest.mark.parametrize(
+    ("text", "facts", "words"),
+    [
+        (
+            BIO + "có phân quyền và mã hóa, nhưng từ tháng 5 đã tắt cả hai.",
+            ("has_security_measures", "has_access_control"),
+            "đã tắt cả hai",
+        ),
+        (
+            "Nhà cung cấp nước ngoài có doanh thu tại Việt Nam, việc đăng ký thuế đã bị từ chối.",
+            ("has_registered",),
+            "đã bị từ chối",
+        ),
+        (
+            "Chuyển dữ liệu quan trọng ra nước ngoài, việc đánh giá tác động mới chỉ là bản nháp.",
+            ("impact_assessed",),
+            "mới chỉ là bản nháp",
+        ),
+        (
+            "Chuyển dữ liệu quan trọng ra nước ngoài, đã đánh giá tác động cho lô dữ liệu năm 2023, các lô sau thì chưa.",
+            ("impact_assessed",),
+            "các lô sau thì chưa",
+        ),
+    ],
+)
+def test_a_measure_undone_later_is_shown_and_never_final(pipeline, text, facts, words):
+    extraction, outcome = pipeline.one_step(redact_pii(text))
+    assert outcome.status != "compliant"
+    rows = {f.name: f for r in extraction.readings for f in r.facts}
+    for name in facts:
+        assert any(words in e.text for e in rows[name].evidence), name
 
 
 def test_a_late_payment_by_date_is_a_violation(pipeline):
@@ -149,3 +180,44 @@ def test_more_repeating_rates(pipeline, text):
 )
 def test_identifiers_with_words_before_them(text, secret):
     assert secret not in redact_pii(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "scenario", "want"),
+    [
+        (
+            "Hệ thống đã mã hóa và phân quyền truy cập dữ liệu vân tay nhân viên, một phần dữ liệu lưu tại chi nhánh.",
+            "vn_data_protection",
+            {"has_security_measures": True, "has_access_control": True},
+        ),
+        (
+            "Ứng dụng lưu dữ liệu khuôn mặt khách hàng, đã mã hóa AES-256 dù hợp đồng thuê máy chủ sắp hết hạn.",
+            "vn_data_protection",
+            {"has_security_measures": True},
+        ),
+        (
+            "Công ty đã phân quyền truy cập dữ liệu vân tay, từ chối mọi yêu cầu xem dữ liệu không có thẩm quyền.",
+            "vn_data_protection",
+            {"has_access_control": True},
+        ),
+        (
+            "Phát hành trái phiếu riêng lẻ, BCTC năm trước đã kiểm toán, dự thảo phương án phát hành đã được duyệt.",
+            "vn_bond",
+            {"has_audited_financials": True},
+        ),
+        (
+            "Doanh nghiệp chuyển dữ liệu quan trọng ra nước ngoài sau khi đã đánh giá tác động, mới chỉ chuyển một phần.",
+            "vn_data_law",
+            {"impact_assessed": True},
+        ),
+        (
+            "Hệ thống lưu vân tay nhân viên, đã mã hóa, phân quyền truy cập theo vai trò, tắt quyền của nhân viên nghỉ việc.",
+            "vn_data_protection",
+            {"has_security_measures": True, "has_access_control": True},
+        ),
+    ],
+)
+def test_a_plainly_stated_safeguard_is_read_as_stated(pipeline, text, scenario, want):
+    rows = {(r.scenario.value, f.name): f for r in pipeline.extract(text).readings for f in r.facts}
+    assert {name: rows[(scenario, name)].value for name in want} == want
+    assert all(rows[(scenario, name)].status == "stated" for name in want)

@@ -38,9 +38,9 @@ EVAL_GATES = {
     "golden.facts": 0.956,
     "golden.stated_facts": 0.936,
     "golden.verdict_gold": 1.0,
-    "unusual.verdict_machine": 0.179,
-    "unusual.facts": 0.87,
-    "unusual.stated_facts": 0.831,
+    "unusual.verdict_machine": 0.143,  # 0.179 before step D removed the doubt word list (u-dp-07 now confirmed by the person)
+    "unusual.facts": 0.874,
+    "unusual.stated_facts": 0.846,
     "unusual.verdict_gold": 1.0,
     "unusual.evidence_shown": 1.0,
     "unusual.corrected_verdict": 1.0,

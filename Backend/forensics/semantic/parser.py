@@ -299,12 +299,6 @@ _NEGATIONS = frozenset({"không", "chưa", "thiếu", "chẳng"})
 # A measure switched off is not in place, before or after it: "đã tắt mã hóa", "ngưng phân quyền",
 # "mã hóa đã bị gỡ bỏ", "mã hóa tạm ngưng"; "vô hiệu hóa" is matched as a phrase.
 _UNDONE = frozenset({"tắt", "ngừng", "ngưng", "dừng", "gỡ", "bỏ"})
-_UNDONE_PHRASE = re.compile(r"\b(?:tắt|ngừng|ngưng|dừng|gỡ bỏ|vô hiệu|từ chối)\b")
-# Later in the sentence, words that leave a measure in doubt: refused, revoked, a draft, only part of it.
-_DOUBT_LATER = re.compile(
-    rf"{_UNDONE_PHRASE.pattern}|\b(?:bản nháp|dự thảo|mới chỉ|chưa hoàn (?:thành|tất)|chưa xong|một phần"
-    r"|thì chưa|còn lại chưa|hết hạn|hết hiệu lực)\b"
-)
 # Words that may sit between a measure and its switching off: "mã hóa đã bị tắt", "mã hóa tạm ngưng".
 _UNDONE_LEAD = frozenset({"đã", "bị", "tạm", "cũng", "đều", "vừa", "mới", "sau", "đó"})
 # Intention or obligation: the activity may not have happened yet.
@@ -488,10 +482,6 @@ def _read_mention(text: str, start: int, end: int, requirement: bool = True, spa
             if all(w in _NEGATION_LEAD for w in tail_words[:i]):
                 return NEGATED
             return UNSURE
-    # Switched off, refused or only partly done later in the sentence ("có mã hóa, nhưng từ tháng 5 đã tắt cả
-    # hai", "đăng ký thuế đã bị từ chối", "đánh giá tác động mới chỉ là bản nháp"): not sure it is in place.
-    if _DOUBT_LATER.search(re.split(r"[.;!?\n]", after, maxsplit=1)[0]):
-        return UNSURE
     return AFFIRMED
 
 
@@ -1069,39 +1059,40 @@ def extract_with_evidence(scenario: ScenarioType, lowered: str) -> tuple[BaseMod
         _SHEET.reset(sheet_token)
         _PENDING.reset(pending_token)
     spans = {name: {_clause_of(lowered, span) for span in sheet.get(name, ())} for name in type(facts).model_fields}
-    _attach_unread_sentences(lowered, spans)
+    _attach_unread_clauses(lowered, spans)
     return facts, {name: tuple(sorted(found)) for name, found in spans.items()}
 
 
-_SENTENCE_SPLIT = re.compile(r"[;!?\n]|\.(?!\d)")
+def _attach_unread_clauses(text: str, spans: dict[str, set[Span]]) -> None:
+    """A clause no fact was read from may qualify what came before it ("có phân quyền và mã hóa, nhưng từ tháng 5 đã
+    tắt cả hai", "... đã kiểm toán. Báo cáo đó sau bị thu hồi."), so the person confirming must see it: it joins the
+    evidence of the facts read earlier in its sentence or, if none were, of those read in the sentence before."""
+    before: set[str] = set()  # facts read in the last sentence that had any
+    for sentence in _pieces(text, _SENTENCE_BREAK, 0, len(text)):
+        earlier: set[str] = set()
+        for clause in _pieces(text, _EVIDENCE_CLAUSE_END, *sentence):
+            here = {name for name, found in spans.items() if any(s < clause[1] and e > clause[0] for s, e in found)}
+            if here:
+                earlier |= here
+                continue
+            for name in earlier or before:
+                spans[name].add(clause)
+        before = earlier or before
 
 
-def _attach_unread_sentences(text: str, spans: dict[str, set[Span]]) -> None:
-    """A sentence no fact was read from goes to the evidence of the facts read in the nearest sentence before it:
-    it may qualify them ("... đã kiểm toán. Báo cáo đó sau bị thu hồi."), and the person confirming must see it."""
-    sentences, start = [], 0
-    for m in [*_SENTENCE_SPLIT.finditer(text), None]:
-        end = m.start() if m else len(text)
-        lo, hi = start, end
-        while lo < hi and text[lo].isspace():
-            lo += 1
-        while hi > lo and text[hi - 1].isspace():
-            hi -= 1
-        if lo < hi:
-            sentences.append((lo, hi))
-        start = m.end() if m else end
-
-    def read_in(sentence: Span) -> set[str]:
-        return {name for name, found in spans.items() if any(s < sentence[1] and e > sentence[0] for s, e in found)}
-
-    readers: set[str] = set()
-    for sentence in sentences:
-        here = read_in(sentence)
-        if here:
-            readers = here
-            continue
-        for name in readers:
-            spans[name].add(sentence)
+def _pieces(text: str, breaks: re.Pattern[str], lo: int, hi: int) -> list[Span]:
+    """text[lo:hi] cut at `breaks`, each piece without surrounding spaces; empty pieces dropped."""
+    out, start = [], lo
+    for m in [*breaks.finditer(text, lo, hi), None]:
+        a, b = start, (m.start() if m else hi)
+        while a < b and text[a].isspace():
+            a += 1
+        while b > a and text[b - 1].isspace():
+            b -= 1
+        if a < b:
+            out.append((a, b))
+        start = m.end() if m else hi
+    return out
 
 
 def lower_keeping_offsets(text: str) -> str:
