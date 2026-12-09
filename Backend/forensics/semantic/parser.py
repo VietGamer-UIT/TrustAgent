@@ -1068,10 +1068,40 @@ def extract_with_evidence(scenario: ScenarioType, lowered: str) -> tuple[BaseMod
     finally:
         _SHEET.reset(sheet_token)
         _PENDING.reset(pending_token)
-    return facts, {
-        name: tuple(sorted({_clause_of(lowered, span) for span in sheet.get(name, ())}))
-        for name in type(facts).model_fields
-    }
+    spans = {name: {_clause_of(lowered, span) for span in sheet.get(name, ())} for name in type(facts).model_fields}
+    _attach_unread_sentences(lowered, spans)
+    return facts, {name: tuple(sorted(found)) for name, found in spans.items()}
+
+
+_SENTENCE_SPLIT = re.compile(r"[;!?\n]|\.(?!\d)")
+
+
+def _attach_unread_sentences(text: str, spans: dict[str, set[Span]]) -> None:
+    """A sentence no fact was read from goes to the evidence of the facts read in the nearest sentence before it:
+    it may qualify them ("... đã kiểm toán. Báo cáo đó sau bị thu hồi."), and the person confirming must see it."""
+    sentences, start = [], 0
+    for m in [*_SENTENCE_SPLIT.finditer(text), None]:
+        end = m.start() if m else len(text)
+        lo, hi = start, end
+        while lo < hi and text[lo].isspace():
+            lo += 1
+        while hi > lo and text[hi - 1].isspace():
+            hi -= 1
+        if lo < hi:
+            sentences.append((lo, hi))
+        start = m.end() if m else end
+
+    def read_in(sentence: Span) -> set[str]:
+        return {name for name, found in spans.items() if any(s < sentence[1] and e > sentence[0] for s, e in found)}
+
+    readers: set[str] = set()
+    for sentence in sentences:
+        here = read_in(sentence)
+        if here:
+            readers = here
+            continue
+        for name in readers:
+            spans[name].add(sentence)
 
 
 def lower_keeping_offsets(text: str) -> str:
