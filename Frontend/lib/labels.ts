@@ -62,6 +62,21 @@ export function formatValue(value: FactValue, label = ''): string {
   return `${value.toLocaleString('vi-VN')}${unit ? ` ${unit}` : ''}`
 }
 
+/** A typed number, read the way the UI writes numbers (vi-VN): "." groups thousands, "," marks decimals, spaces
+ *  are ignored. undefined for an empty box; null for anything that is not a non-negative number of the right kind
+ *  ("2.5" is not 2,5 or 25: ambiguous, so refused). */
+export function parseAmount(raw: string, integer: boolean): number | null | undefined {
+  const text = raw.replace(/\s+/g, '')
+  if (!text) return undefined
+  const match = /^(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d+))?$/.exec(text)
+  if (!match) return null
+  const [, whole, fraction] = match
+  if (integer && fraction !== undefined) return null
+  const value = Number(`${whole.replaceAll('.', '')}${fraction !== undefined ? `.${fraction}` : ''}`)
+  if (!Number.isFinite(value) || (integer && !Number.isSafeInteger(value))) return null
+  return value
+}
+
 /** A label worded as a question ("... chưa", "... không") gets its question mark; a noun phrase stays as it is. */
 export function asQuestion(label: string): string {
   return /\s(không|chưa)$/.test(label) ? `${label}?` : label

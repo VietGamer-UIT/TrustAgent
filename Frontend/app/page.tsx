@@ -6,9 +6,10 @@ import { AREAS, scenarioLabel } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import { DocumentView, EvidenceOwner } from '@/components/check/DocumentView'
 import { Answer, FactTable, initialAnswer, isAssumed, keyOf, mustSettle } from '@/components/check/FactTable'
+import type { ConfirmedFact } from '@/components/check/VerdictView'
 import {
   ChangedRows,
-  ConfirmedAssumptions,
+  ConfirmedFacts,
   DecisionSupportNote,
   OpenQuestions,
   StatusBlock,
@@ -37,7 +38,14 @@ export default function CheckPage() {
   const [areas, setAreas] = useState<string[]>([])
   const [answers, setAnswers] = useState<Record<string, Answer>>({})
   const [verdict, setVerdict] = useState<Verdict | null>(null)
-  const [problem, setProblem] = useState<{ message: string; retry: () => void } | null>(null)
+  // Rows the last verdict asked about: shown with the questions and settled by the person, even if no rule used
+  // them when the text was read (a changed answer can bring a rule, and its facts, into play).
+  const [asked, setAsked] = useState<ReadonlySet<string>>(new Set())
+  const [sent, setSent] = useState<ConfirmedFact[]>([])
+  // What failed, and what "Thử lại" does again, always with what is on screen at that moment.
+  const [problem, setProblem] = useState<{ message: string; retry: 'read' | 'judge' | 'reread'; named: string[] } | null>(
+    null,
+  )
   const [active, setActive] = useState<ReadonlySet<string>>(new Set())
   const topRef = useRef<HTMLHeadingElement>(null)
 
@@ -56,7 +64,8 @@ export default function CheckPage() {
       for (const s of result.scenarios)
         for (const f of s.facts) {
           const key = keyOf(s.scenario, f.name)
-          next[key] = keep[key] ?? initialAnswer(f)
+          // Only what the person settled carries over; anything else is the new reading's proposal.
+          next[key] = keep[key]?.decided ? keep[key] : initialAnswer(f)
         }
       setSheet(result)
       setAreas(named)
@@ -65,41 +74,63 @@ export default function CheckPage() {
       show('review')
     } catch (err) {
       setPhase(back)
-      setProblem({ message: errorMessage(err), retry: () => read(description, named, keep) })
+      setProblem({ message: errorMessage(err), retry: 'read', named })
     }
   }
 
   async function judge() {
     if (!sheet) return
     const facts: Record<string, Record<string, FactValue>> = {}
+    const confirmed: ConfirmedFact[] = []
     for (const s of sheet.scenarios) {
       facts[s.scenario] = {}
       for (const f of s.facts) {
-        const answer = answers[keyOf(s.scenario, f.name)]
-        // Every fact a rule needs, and every row the person touched; a row left out counts as unknown.
-        if (f.used_by_rules || answer.value !== f.value) facts[s.scenario][f.name] = answer.value
+        const key = keyOf(s.scenario, f.name)
+        const answer = answers[key]
+        // Every row the person settled, and every fact a rule uses (one left unsettled is one the verdict does not
+        // depend on: it goes as unknown). Never the machine's value unless the person kept it.
+        if (!answer.decided && !f.used_by_rules) continue
+        const value = answer.decided ? answer.value : null
+        facts[s.scenario][f.name] = value
+        confirmed.push({
+          key,
+          label: f.label,
+          value,
+          changed: answer.decided && value !== f.value,
+          assumed: isAssumed(f),
+          unsettled: !answer.decided,
+        })
       }
     }
     setProblem(null)
     setPhase('judging')
     try {
       setVerdict(await verifyFacts(sheet.extraction_id, facts))
+      setSent(confirmed)
       show('verdict')
     } catch (err) {
       setPhase('review')
       const stale = err instanceof ApiError && (err.status === 404 || err.status === 409)
-      setProblem({
-        message: errorMessage(err),
-        retry: stale ? () => read(text, areas, answers) : judge,
-      })
+      setProblem({ message: errorMessage(err), retry: stale ? 'reread' : 'judge', named: areas })
     }
   }
 
   const rows = useMemo(() => sheet?.scenarios.flatMap((s) => s.facts.map((f) => ({ s, f }))) ?? [], [sheet])
-  const unanswered = rows.filter(({ s, f }) => mustSettle(f) && !answers[keyOf(s.scenario, f.name)]?.decided)
-  const assumedConfirmed = rows
-    .filter(({ s, f }) => isAssumed(f) && answers[keyOf(s.scenario, f.name)]?.decided && answers[keyOf(s.scenario, f.name)].value === f.value)
-    .map(({ f }) => f)
+  const unanswered = rows.filter(({ s, f }) => {
+    const key = keyOf(s.scenario, f.name)
+    return mustSettle(f, asked.has(key)) && !answers[key]?.decided
+  })
+  const retry = () => {
+    if (!problem) return
+    if (problem.retry === 'judge') judge()
+    else read(text, problem.retry === 'read' ? problem.named : areas, answers)
+  }
+  const fixFacts = () => {
+    // The open questions of this verdict become rows to answer in the next reading.
+    const open = new Set(verdict?.missing_facts.map((m) => m.fact))
+    setAsked(new Set(rows.filter(({ f }) => open.has(f.name)).map(({ s, f }) => keyOf(s.scenario, f.name))))
+    read(text, areas, answers)
+  }
   const owners: EvidenceOwner[] = rows.map(({ s, f }) => ({ key: keyOf(s.scenario, f.name), label: f.label, evidence: f.evidence }))
   const missingAreas = AREAS.filter((a) => !sheet?.scenarios.some((s) => s.scenario === a))
   const current = STEPS.findIndex(([phases]) => phases.includes(phase))
@@ -135,7 +166,7 @@ export default function CheckPage() {
             <span className="font-semibold text-caution">Chưa thực hiện được. </span>
             {problem.message}
           </p>
-          <button type="button" className="btn-quiet" onClick={problem.retry}>
+          <button type="button" className="btn-quiet" onClick={retry}>
             Thử lại
           </button>
         </div>
@@ -172,7 +203,10 @@ export default function CheckPage() {
               type="button"
               className="btn-primary"
               disabled={text.trim().length < 5 || phase === 'reading'}
-              onClick={() => read(text, [])}
+              onClick={() => {
+                setAsked(new Set())
+                read(text, [], {})
+              }}
             >
               {phase === 'reading' ? 'Đang đọc mô tả…' : 'Đọc dữ kiện'}
             </button>
@@ -207,9 +241,9 @@ export default function CheckPage() {
             Rà dữ kiện máy đã đọc
           </h2>
           <p className="mt-1 max-w-prose text-sm text-ink-soft">
-            Mỗi dòng là một dữ kiện các quy tắc cần, kèm đoạn chữ máy dựa vào. Trả lời các dòng ghi “Cần trả lời”, xác
-            nhận các giá trị máy giả định (ô viền đứt), sửa dòng đọc sai, rồi xem kết luận. Trỏ hoặc chuyển tới một dòng
-            để thấy đoạn chữ tương ứng trong mô tả.
+            Mỗi dòng là một dữ kiện các quy tắc cần, kèm đoạn chữ máy dựa vào. Ô viền đứt là giá trị máy đề xuất: bấm vào
+            để giữ, hoặc chọn giá trị khác. Mọi dòng phải được xác nhận trước khi xem kết luận. Trỏ hoặc chuyển tới một
+            dòng để thấy đoạn chữ tương ứng trong mô tả.
           </p>
           <div className="mt-5 grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
             <div className="lg:sticky lg:top-6 lg:self-start">
@@ -233,6 +267,7 @@ export default function CheckPage() {
                 <FactTable
                   scenarios={sheet.scenarios}
                   answers={answers}
+                  asked={asked}
                   active={active}
                   onAnswer={(key, answer) => setAnswers((prev) => ({ ...prev, [key]: answer }))}
                   onActivate={(k) => setActive(k ?? new Set())}
@@ -277,7 +312,7 @@ export default function CheckPage() {
           <ViolationList violations={verdict.violations} />
           <OpenQuestions missing={verdict.missing_facts} />
           <ChangedRows changed={verdict.changed_facts} />
-          <ConfirmedAssumptions rows={assumedConfirmed} />
+          <ConfirmedFacts facts={sent} />
           <section aria-labelledby="doc-h">
             <h3 id="doc-h" className="text-base font-semibold">
               Mô tả đã kiểm tra
@@ -293,7 +328,7 @@ export default function CheckPage() {
             <button type="button" className="btn-quiet" onClick={() => window.print()}>
               In kết quả
             </button>
-            <button type="button" className="btn-quiet" onClick={() => read(text, areas, answers)}>
+            <button type="button" className="btn-quiet" onClick={fixFacts}>
               Sửa dữ kiện
             </button>
             <button
@@ -301,6 +336,7 @@ export default function CheckPage() {
               className="btn-primary"
               onClick={() => {
                 setText('')
+                setAsked(new Set())
                 setSheet(null)
                 setVerdict(null)
                 show('input')

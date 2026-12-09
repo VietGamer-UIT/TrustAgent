@@ -53,10 +53,12 @@ for (const [size, viewport] of Object.entries(SIZES)) {
     await page.getByRole('heading', { name: 'Rà dữ kiện máy đã đọc' }).waitFor()
   }
   const choice = (question) => page.getByRole('radiogroup', { name: question })
-  // Keep each value the machine assumed for a fact the text does not state (dashed choice), as a person would.
+  // Keep each value the machine proposed (dashed choice) and nobody has confirmed yet, as a person would.
   const confirmAssumed = async () => {
-    const guesses = page.locator('label', { hasText: 'máy giả định' })
-    while (await guesses.count()) await guesses.first().click()
+    const guesses = page
+      .locator('label:has(.sr-only:text("chưa xác nhận")), button:text-is("Đúng")')
+      .locator('visible=true')
+    for (let i = 0; i < 40 && (await guesses.count()); i++) await guesses.first().click()
   }
 
   await step('empty', async () => {
@@ -94,8 +96,8 @@ for (const [size, viewport] of Object.entries(SIZES)) {
     await shot('04-erased-before', { keepPointer: true })
     await security.locator('label', { hasText: /^Không$/ }).click()
     await page.getByText(/Đã sửa: Không/).waitFor()
-    await shot('05-erased-after')
     await confirmAssumed()
+    await shot('05-erased-after')
     await page.getByRole('button', { name: 'Xem kết luận' }).click()
     await page.getByRole('heading', { name: 'Vi phạm', exact: true }).waitFor()
     await shot('06-violation')

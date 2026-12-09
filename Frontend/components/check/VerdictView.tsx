@@ -1,6 +1,6 @@
 'use client'
 
-import type { AuditStatus, ChangedFact, FactRow, MissingFact, Violation } from '@/lib/api'
+import type { AuditStatus, ChangedFact, FactValue, MissingFact, Violation } from '@/lib/api'
 import { STATUS_LABELS, STATUS_MEANING, formatValue, scenarioLabel } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 
@@ -89,18 +89,41 @@ export function ChangedRows({ changed }: { changed: ChangedFact[] }) {
   )
 }
 
-/** Values the machine assumed (the text does not state them) and the person kept, said apart from read facts. */
-export function ConfirmedAssumptions({ rows }: { rows: FactRow[] }) {
-  if (!rows.length) return null
+/** One fact the verdict rests on, as the person confirmed it. */
+export interface ConfirmedFact {
+  key: string
+  label: string
+  value: FactValue
+  changed: boolean
+  assumed: boolean
+  /** A used fact the machine could not read and the verdict did not depend on: sent as unknown, not confirmed. */
+  unsettled: boolean
+}
+
+/** Every fact sent for the verdict, so the result (and its printout) shows what it rests on. */
+export function ConfirmedFacts({ facts }: { facts: ConfirmedFact[] }) {
+  if (!facts.length) return null
   return (
-    <section aria-labelledby="assumed-h">
-      <h3 id="assumed-h" className="text-base font-semibold">
-        Mô tả không nêu, người dùng xác nhận ({rows.length})
+    <section aria-labelledby="confirmed-h">
+      <h3 id="confirmed-h" className="text-base font-semibold">
+        Dữ kiện kết luận dựa vào ({facts.length})
       </h3>
-      <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
-        {rows.map((r) => (
-          <li key={r.name}>
-            {r.label}: <span className="font-semibold text-pen">{formatValue(r.value, r.label)}</span>
+      <ul className="mt-2 divide-y divide-rule border-y border-rule text-sm">
+        {facts.map((f) => (
+          <li key={f.key} className="flex flex-wrap justify-between gap-x-4 py-2">
+            <span>{f.label}</span>
+            <span>
+              <span className={cn('font-semibold', f.changed && 'text-pen')}>{formatValue(f.value, f.label)}</span>
+              <span className="ml-2 text-xs text-ink-soft">
+                {f.unsettled
+                  ? '(máy không đọc được, không ảnh hưởng kết luận)'
+                  : f.changed
+                    ? '(người dùng đã sửa)'
+                    : f.assumed
+                      ? '(mô tả không nêu, người dùng xác nhận)'
+                      : '(người dùng xác nhận)'}
+              </span>
+            </span>
           </li>
         ))}
       </ul>
