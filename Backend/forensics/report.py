@@ -37,8 +37,6 @@ class Section:
     facts: dict = field(default_factory=dict)
     # An LLM-proposed fact would have made this compliant, but the text alone does not say so.
     unconfirmed: bool = False
-    # A word in the text that may be an exception or a reversal the parser did not read ("ngoại trừ", "đã tắt").
-    doubt: str = ""
 
 
 def explain(sections: list[Section], status: Status) -> str:
@@ -79,12 +77,6 @@ def _section(section: Section) -> list[str]:
         lines += [
             "",
             "Một số dữ kiện chỉ do mô hình ngôn ngữ đề xuất, mô tả không nói rõ, nên chưa thể kết luận tuân thủ.",
-        ]
-    if section.doubt:
-        lines += [
-            "",
-            f"Mô tả có cụm “{section.doubt}”, có thể là một ngoại lệ hoặc một biện pháp đã ngừng mà hệ thống chưa "
-            "đọc chắc được, nên chưa thể kết luận tuân thủ. Hãy kiểm tra lại đoạn đó.",
         ]
 
     violated = evaluation.violations
