@@ -71,6 +71,6 @@ Tôi tự viết 50 ca thử trong `tests/fixtures/golden_cases.jsonl`; các ca 
 - Kết quả chỉ đúng đến mức các quy tắc đã mã hóa đúng. Một số điều khoản mới được mã hóa một phần; những chỗ này đánh dấu `TODO(legal-review)` trong `Backend/forensics/rules/catalog.py`.
 - Kết luận tuân thủ nghĩa là mô tả không vi phạm quy tắc nào trong 16 quy tắc đã kiểm tra. Nó không bảo đảm hoạt động tuân thủ pháp luật Việt Nam và không phải ý kiến pháp lý. Hãy nhờ kế toán hoặc luật sư xác nhận trước khi quyết định.
 - Văn bản pháp luật trong hệ thống là bản sao năm 2026. Khi nghị định được sửa đổi hoặc thay thế, phải cập nhật văn bản và quy tắc bằng tay.
-- Bộ đọc từ khóa dễ bỏ sót cách viết lạ. Khi không chắc, nó hỏi lại, nên nhiều mô tả sẽ nhận kết luận cần xem xét thêm.
+- Bộ đọc từ khóa chỉ hiểu một số cách viết nhất định. Dữ kiện còn thiếu thì nó hỏi lại, nên nhiều mô tả nhận kết luận cần xem xét thêm. Nhưng nếu mô tả nói một biện pháp đã ngừng, bị từ chối hay chỉ làm một phần bằng cách viết nó không biết ("mã hóa đã bị xóa", "đăng ký thuế bị bác"), hoặc nêu mức phạt lặp lại hay người mua theo cách lạ, hệ thống vẫn có thể coi như biện pháp đang có và kết luận tuân thủ. Hãy hiểu tuân thủ là "không thấy vi phạm trong những câu hệ thống đọc được" và nhờ người đọc lại mô tả trước khi dựa vào kết quả.
 
 Ghi chú bảo mật: [SECURITY.md](SECURITY.md).

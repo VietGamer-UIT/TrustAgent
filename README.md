@@ -109,7 +109,7 @@ The three misses are informal paraphrases that the keyword parser does not recog
 - An answer is only as correct as the encoded rules. TrustAgent covers 16 rules from six legal areas, and some articles are encoded only in part (see `TODO(legal-review)`).
 - A compliant answer means none of the checked rules is broken by what the text states. It does not mean the activity complies with Vietnamese law, and it is not legal advice.
 - The legal texts are copies made in 2026. When a decree is amended or replaced, the file and the rules must be updated by hand.
-- The keyword parser misses unusual wording. When it cannot tell, it asks rather than guesses, so many inputs end as needs review.
+- The keyword parser reads a fixed set of phrasings. Missing facts become questions, so many inputs end as needs review. But a safeguard described as switched off, refused or partial in a wording it does not know ("mã hóa đã bị xóa", "đăng ký thuế bị bác"), a repeating penalty phrased an unusual way, or a buyer it has no word for can still be read as in place, and the answer can then be compliant. Read compliant as "no violation found in the phrasings TrustAgent recognises" and have someone read the text before relying on it.
 
 ## Check the repo
 
