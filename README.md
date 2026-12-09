@@ -35,7 +35,7 @@ The parser finds every area the text mentions and pulls out amounts, day counts 
 
 ## Run it
 
-You need Python 3.11. The web UI needs Node 20.9 or later (CI and Render use 22).
+You need Python 3.11. The web UI needs Node 20.9 or later (CI, Docker and Render use 22).
 
 Locally, with a development key setup:
 

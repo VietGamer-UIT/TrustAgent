@@ -12,7 +12,7 @@ description: Resume a TrustAgent work session and verify it against saved eviden
 2. `python scripts/verify.py`. Đọc kết quả từng bước: mọi bước phải PASS, bước SKIPPED phải có lý do in kèm (ví dụ Docker chưa cài).
 3. `python scripts/eval_golden.py`. Accuracy không được thấp hơn `GOLDEN_MIN_ACCURACY` trong `scripts/verify.py`; các ca trượt in ở dòng `MISS`.
 4. Khi cần kiểm hành vi như người dùng: skill `verify-trustagent`.
-5. Sau merge: `gh run list --branch main --limit 3` để xem CI trên `main`, rồi `python scripts/smoke_prod.py --commit <sha của main>` (chờ tối đa 3 phút vì Render free ngủ). Không có `TRUSTAGENT_PROD_SMOKE_KEY` trong môi trường thì bước gọi có key là NOT RUN.
+5. Sau merge: `gh run list --branch main --limit 3` để xem CI trên `main`, rồi `python scripts/smoke_prod.py <URL công khai của API> --commit <sha của main>` (chờ tối đa 3 phút vì Render free ngủ). Chưa có service nào được deploy thì ghi NOT RUN, không đoán URL. Không có `TRUSTAGENT_PROD_SMOKE_KEY` trong môi trường thì bước gọi có key là NOT RUN.
 
 Chẩn đoán từ bước fail đầu tiên. Mỗi bug sửa xong có test hồi quy.
 

@@ -38,4 +38,4 @@ Everything except `/health` needs `X-API-Key`. `/docs` and the OpenAPI schema ar
 
 ## Deployment
 
-`render.yaml` is a Render Blueprint with two free web services, `trustagent-api` and `trustagent-web`, deployed from `main`. Secrets are set in the Render dashboard, not in the file. On the free plan the SQLite audit log is wiped on every redeploy or restart.
+`render.yaml` is a Render Blueprint with two free web services, `trustagent-api` and `trustagent-web`, deployed from `main`. No TrustAgent service runs on Render at the moment. Secrets and the API's public URL (`BACKEND_URL` of the web service) are set in the Render dashboard, not in the file; the UI refuses to start in production when `BACKEND_URL` is missing or is plain http to a public host. On the free plan the SQLite audit log is wiped on every redeploy or restart.
