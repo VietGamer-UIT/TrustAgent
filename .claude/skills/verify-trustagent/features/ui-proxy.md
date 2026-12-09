@@ -1,6 +1,6 @@
 # UI proxy
 
-The web UI sits behind one basic-auth login. Its server forwards three API routes to the backend and adds the API key itself, so the browser never holds it. Writes must come from the UI's own pages.
+The web UI sits behind one basic-auth login. Its server forwards four API routes (`facts/extract`, `facts/verify`, the audit list, one record) to the backend and adds the API key itself, so the browser never holds it. Writes must come from the UI's own pages.
 
 ## Sub-features
 
@@ -9,7 +9,7 @@ The web UI sits behind one basic-auth login. Its server forwards three API route
 - `ui-cross-site` a foreign `Origin` or `Sec-Fetch-Site: cross-site` returns 403.
 - `ui-content-type` a non-JSON write returns 415.
 - `ui-size` a body over 32 KB returns 413.
-- `ui-allowlist` a route outside the three forwarded ones returns 404.
+- `ui-allowlist` a route outside the four forwarded ones returns 404, including the removed `/api/v1/forensics/verify`.
 
 ## How to get to it (user POV)
 
@@ -20,11 +20,11 @@ The web UI sits behind one basic-auth login. Its server forwards three API route
 Preconditions: a run launched with `--frontend`, doctor `HEALTHY`.
 
 - **Auth.** Run `C call GET / --via ui --ui-auth none --save ui-auth`. 401 with a `WWW-Authenticate: Basic` header. `C call GET /healthz --via ui --ui-auth none` returns 200.
-- **Forward.** Run `C call POST /api/v1/forensics/verify --via ui --json-file late.json --save ui-forward`. 200, `status` `violation`; a second read through `--via api` lists the record for `acme`.
+- **Forward.** Run `C call POST /api/v1/facts/extract --via ui --json-file erased.json --save ui-forward`, then the correct step of fact-confirmation with `--via ui`. 200 both; `status` `violation`; a second read through `--via api` lists the record for `acme` with `basis` `confirmed`.
 - **Cross-site.** Same call with `--header "Origin: http://evil.example" --save ui-cross-site`. 403.
 - **Content type.** Same call with `--header "Content-Type: text/plain" --save ui-content-type`. 415.
 - **Size.** A body file of 40 000 characters. 413.
-- **Allowlist.** Run `C call POST /api/v1/audit --via ui --json-file bond.json --save ui-allowlist`. 404.
+- **Allowlist.** Run `C call POST /api/v1/audit --via ui --json-file bond.json --save ui-allowlist`. 404. The same for `POST /api/v1/forensics/verify`.
 
 ## Gotchas
 
