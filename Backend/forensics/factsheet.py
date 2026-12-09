@@ -50,6 +50,8 @@ class FactReading:
     evidence: tuple[Evidence, ...]
     # A rule that may apply to this text reads the fact, or the fact decides whether a rule applies.
     used_by_rules: bool
+    # Not read, and a check that may apply cannot be decided without it: the person must answer (or say unknown).
+    needs_answer: bool = False
 
 
 @dataclass(frozen=True)
@@ -102,6 +104,7 @@ def read_scenario(parsed: ParseOutcome, text: str, evaluation: Evaluation) -> Sc
                 source=source,
                 evidence=_evidence(text, spans),
                 used_by_rules=name in used,
+                needs_answer=value is None and name in evaluation.missing_facts,
             )
         )
     return ScenarioReading(parsed.scenario, SCENARIO_LABELS[parsed.scenario], tuple(rows))

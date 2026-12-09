@@ -210,11 +210,10 @@ def test_an_expired_sheet_is_gone(client, monkeypatch):
 COMPLIANT_CASES = [c["text"] for c in GOLDEN if c["expected_status"] == "compliant"]
 
 
-@pytest.mark.parametrize("path,field", [("/api/v1/audit", "description"), ("/api/v1/forensics/verify", "user_input")])
-def test_one_step_never_answers_compliant(client, path, field):
+def test_one_step_never_answers_compliant(client):
     assert COMPLIANT_CASES
     for text in COMPLIANT_CASES:
-        r = client.post(path, json={field: text}, headers=ACME)
+        r = client.post("/api/v1/audit", json={"description": text}, headers=ACME)
         body = r.json()
         assert body["status"] == "needs_confirmation", text
         assert body["is_compliant"] is False and body["facts_confirmed"] is False
@@ -443,6 +442,22 @@ def test_one_all_caps_word_after_a_label_is_an_acronym(text):
     assert redact_pii(text) == text
 
 
+# --- step E: the verdict screen quotes the law ---
+
+
+def test_every_violation_carries_the_verbatim_legal_text(client):
+    from forensics.rules.catalog import RULES
+
+    quotes = {c.id: c.quote for rules in RULES.values() for c in rules.checks}
+    sheet = extract(client, ERASED)
+    facts = machine_values(sheet)
+    facts["vn_data_protection"]["has_security_measures"] = False
+    body = verify(client, sheet, facts).json()
+    assert body["violations"] and all(v["quote"] == quotes[v["rule"]] for v in body["violations"])
+    record = client.get(f"/api/v1/forensics/audit/{body['audit_id']}", headers=ACME).json()
+    assert record["violations"] == body["violations"]
+
+
 @pytest.mark.parametrize(
     "text,kept,gone",
     [
@@ -457,3 +472,32 @@ def test_one_all_caps_word_after_a_label_is_an_acronym(text):
 def test_all_caps_and_mixed_names_after_a_label_are_redacted(text, kept, gone):
     out = redact_pii(text)
     assert kept in out and gone not in out.replace("[NAME]", ""), out
+
+
+def test_only_facts_the_verdict_still_depends_on_need_an_answer(client):
+    erased = extract(client, ERASED)
+    # Nothing goes abroad, so the head counts of the cross-border check cannot change the verdict.
+    assert fact(erased, "basic_subjects")["used_by_rules"] is True
+    assert fact(erased, "basic_subjects")["needs_answer"] is False
+    assert not any(f["needs_answer"] for s in erased["scenarios"] for f in s["facts"])
+    unclear = extract(client, "Công ty lưu dữ liệu khuôn mặt của khách hàng để mở cửa văn phòng.")
+    asked = {f["name"] for s in unclear["scenarios"] for f in s["facts"] if f["needs_answer"]}
+    assert {"has_security_measures", "has_access_control"} <= asked
+    assert all(fact(unclear, n)["value"] is None and fact(unclear, n)["used_by_rules"] for n in asked)
+
+
+def test_log_times_carry_their_time_zone(client):
+    client.post("/api/v1/audit", json={"description": ERASED}, headers=ACME)
+    stamp = client.get("/api/v1/forensics/audit", headers=ACME).json()["items"][0]["created_at"]
+    assert stamp.endswith(("Z", "+00:00")), stamp
+
+
+def test_a_whole_number_for_a_decimal_fact_is_the_same_value(client):
+    # A browser serialises 5.0 as 5.
+    sheet = extract(client, "Hợp đồng mua bán trị giá 1 tỷ, phạt 5% giá trị phần nghĩa vụ bị vi phạm.")
+    facts = machine_values(sheet)
+    assert facts["vn_contract_penalty"]["penalty_percent_of_breached"] == 5.0
+    sent = json.loads(json.dumps(facts).replace("5.0", "5"))
+    r = verify(client, sheet, sent)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "compliant" and r.json()["changed_facts"] == []

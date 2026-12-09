@@ -48,7 +48,7 @@ def test_every_route_needs_a_valid_key(tmp_path, legacy):
 
 
 def test_valid_key_passes_auth(client):
-    r = client.post("/api/v1/forensics/verify", json={"user_input": BOND}, headers=ACME)
+    r = client.post("/api/v1/audit", json={"description": BOND}, headers=ACME)
     assert r.status_code == 200
 
 
@@ -66,7 +66,7 @@ def test_dev_without_keys_needs_explicit_opt_in(tmp_path):
         create_app(make_settings(tmp_path, trustagent_api_keys=""))
     app = create_app(make_settings(tmp_path, trustagent_api_keys="", allow_insecure_dev=True))
     with TestClient(app) as c:
-        assert c.post("/api/v1/forensics/verify", json={"user_input": BOND}).status_code == 200
+        assert c.post("/api/v1/audit", json={"description": BOND}).status_code == 200
 
 
 def test_insecure_dev_flag_is_rejected_in_production(tmp_path):
@@ -103,7 +103,7 @@ def test_docs_public_in_dev(client):
 
 
 def test_each_tenant_reads_only_its_own_audit_log(client):
-    a = client.post("/api/v1/forensics/verify", json={"user_input": BOND}, headers=ACME).json()["audit_id"]
+    a = client.post("/api/v1/audit", json={"description": BOND}, headers=ACME).json()["audit_id"]
     b = client.post("/api/v1/audit", json={"description": BOND}, headers=BETA).json()["audit_id"]
 
     acme_items = client.get("/api/v1/forensics/audit", headers=ACME).json()
@@ -117,7 +117,7 @@ def test_each_tenant_reads_only_its_own_audit_log(client):
 
 
 def test_audit_log_stores_redacted_input(client):
-    audit_id = client.post("/api/v1/forensics/verify", json={"user_input": PII_TEXT}, headers=ACME).json()["audit_id"]
+    audit_id = client.post("/api/v1/audit", json={"description": PII_TEXT}, headers=ACME).json()["audit_id"]
     stored = client.get(f"/api/v1/forensics/audit/{audit_id}", headers=ACME).json()["user_input"]
     for secret in (FAKE_CCCD, FAKE_PHONE, FAKE_EMAIL, "0123456789012"):
         assert secret not in stored
@@ -126,7 +126,7 @@ def test_audit_log_stores_redacted_input(client):
 
 def test_logs_never_contain_raw_input(client, caplog):
     caplog.set_level(logging.DEBUG)
-    client.post("/api/v1/forensics/verify", json={"user_input": PII_TEXT}, headers=ACME)
+    client.post("/api/v1/audit", json={"description": PII_TEXT}, headers=ACME)
     client.post("/api/v1/audit", json={"description": PII_TEXT}, headers=ACME)
     # Identifiers are redacted before anything else sees the text, so no logger at any level has them.
     everything = "\n".join(r.getMessage() for r in caplog.records)
@@ -151,7 +151,7 @@ def test_internal_error_returns_generic_message_and_request_id(tmp_path, caplog)
 
     app.state.pipeline.one_step = boom
     with TestClient(app, raise_server_exceptions=False) as c:
-        r = c.post("/api/v1/forensics/verify", json={"user_input": BOND}, headers=ACME)
+        r = c.post("/api/v1/audit", json={"description": BOND}, headers=ACME)
     assert r.status_code == 500
     body = r.json()
     assert set(body) == {"detail", "request_id"}
@@ -191,9 +191,7 @@ def test_no_cors_by_default(client):
 
 def test_oversized_body_is_rejected(tmp_path):
     with TestClient(create_app(make_settings(tmp_path, max_request_bytes=1024))) as c:
-        r = c.post(
-            "/api/v1/forensics/verify", content=b"x" * 5000, headers={**ACME, "Content-Type": "application/json"}
-        )
+        r = c.post("/api/v1/audit", content=b"x" * 5000, headers={**ACME, "Content-Type": "application/json"})
     assert r.status_code == 413
 
 
@@ -203,7 +201,7 @@ def test_oversized_chunked_body_is_rejected(tmp_path):
             yield b"x" * 512
 
     with TestClient(create_app(make_settings(tmp_path, max_request_bytes=1024))) as c:
-        r = c.post("/api/v1/forensics/verify", content=chunks(), headers={**ACME, "Content-Type": "application/json"})
+        r = c.post("/api/v1/audit", content=chunks(), headers={**ACME, "Content-Type": "application/json"})
     assert r.status_code == 413
 
 
@@ -223,7 +221,7 @@ def test_slow_pipeline_times_out(tmp_path):
 
     app.state.pipeline.one_step = slow
     with TestClient(app) as c:
-        r = c.post("/api/v1/forensics/verify", json={"user_input": BOND}, headers=ACME)
+        r = c.post("/api/v1/audit", json={"description": BOND}, headers=ACME)
     assert r.status_code == 504
 
 

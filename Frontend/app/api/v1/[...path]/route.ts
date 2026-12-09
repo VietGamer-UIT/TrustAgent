@@ -13,7 +13,8 @@ export const runtime = 'nodejs'
 const MAX_BODY_BYTES = 32_000
 
 const ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
-  ['POST', /^forensics\/verify$/],
+  ['POST', /^facts\/extract$/],
+  ['POST', /^facts\/verify$/],
   ['GET', /^forensics\/audit$/],
   ['GET', /^forensics\/audit\/[0-9a-f-]{36}$/],
 ]

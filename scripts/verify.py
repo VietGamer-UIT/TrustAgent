@@ -10,6 +10,7 @@ A step whose tool is missing prints "SKIPPED: <reason>" in the summary instead o
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import re
@@ -148,51 +149,12 @@ def step_smoke_and_pip_check() -> None:
             return
         record("pip check", "PASS" if run(check) == 0 else "FAIL")
 
-        port = _free_port()
         smoke_key = secrets.token_urlsafe(24)
-        env = {
-            k: v
-            for k, v in os.environ.items()
-            if not k.startswith(("TRUSTAGENT_", "GEMINI_", "GOOGLE_", "DATABASE_", "APP_ENV"))
-        }
-        env.update(
-            DATABASE_URL=f"sqlite+aiosqlite:///{(Path(tmp) / 'smoke.db').as_posix()}",
-            # Production mode: proves the app starts with keys and enforces them.
-            APP_ENV="production",
-            TRUSTAGENT_API_KEYS=f"smoke:{smoke_key}",
-            # Explicit values win over the shell and a local .env: no Gemini call, and the shipped auth,
-            # routes and limits (a developer's ALLOW_INSECURE_DEV=true would stop a production start).
-            TRUSTAGENT_LLM_EXTRACTION="false",
-            ALLOW_INSECURE_DEV="false",
-            ENABLE_LEGACY_DOCUMENT_FLOW="false",
-            RATE_LIMIT_PER_MINUTE="60",
-            MAX_REQUEST_BYTES="65536",
-            REQUEST_TIMEOUT_S="30",
-            Z3_TIMEOUT_MS="5000",
-            PYTHONPATH="",
-        )
-        log = open(Path(tmp) / "server.log", "w+", encoding="utf-8")  # noqa: SIM115
-        server = subprocess.Popen(
-            [str(vpy), "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", str(port)],
-            cwd=ROOT / "Backend",
-            env=env,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-        )
-        base = f"http://127.0.0.1:{port}"
-        try:
-            status = 0
-            for _ in range(60):
-                try:
-                    status, _ = _http("GET", f"{base}/health")
-                    break
-                except OSError:
-                    time.sleep(0.5)
-            if status != 200:
-                record("smoke", "FAIL", "server did not answer /health")
+        with _api_server(str(vpy), Path(tmp), smoke_key, "smoke") as base:
+            if base is None:
                 return
-            payload = json.dumps({"user_input": "Phát hành trái phiếu 100 tỷ, chưa kiểm toán BCTC"}).encode()
-            url = f"{base}/api/v1/forensics/verify"
+            payload = json.dumps({"description": "Phát hành trái phiếu 100 tỷ, chưa kiểm toán BCTC"}).encode()
+            url = f"{base}/api/v1/audit"
             try:
                 no_key, _ = _http("POST", url, payload)
                 body_status, body = _http("POST", url, payload, key=smoke_key)
@@ -205,17 +167,66 @@ def step_smoke_and_pip_check() -> None:
             except ValueError:
                 verdict = None
             ok = body_status == 200 and verdict == "violation" and no_key == 401 and docs == 404
-            record("smoke", "PASS" if ok else "FAIL", f"verify={body_status}/{verdict} no-key={no_key} docs={docs}")
-        finally:
-            server.terminate()
+            record("smoke", "PASS" if ok else "FAIL", f"audit={body_status}/{verdict} no-key={no_key} docs={docs}")
+
+
+@contextlib.contextmanager
+def _api_server(python: str, tmp: Path, key: str, step: str):
+    """Run the API in production mode on a free port; yields its base URL, or None (step recorded FAIL)."""
+    port = _free_port()
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("TRUSTAGENT_", "GEMINI_", "GOOGLE_", "DATABASE_", "APP_ENV"))
+    }
+    env.update(
+        DATABASE_URL=f"sqlite+aiosqlite:///{(tmp / f'{step}.db').as_posix()}",
+        # Production mode: proves the app starts with keys and enforces them.
+        APP_ENV="production",
+        TRUSTAGENT_API_KEYS=f"verify:{key}",
+        # Explicit values win over the shell and a local .env: no Gemini call, and the shipped auth,
+        # routes and limits (a developer's ALLOW_INSECURE_DEV=true would stop a production start).
+        TRUSTAGENT_LLM_EXTRACTION="false",
+        ALLOW_INSECURE_DEV="false",
+        ENABLE_LEGACY_DOCUMENT_FLOW="false",
+        RATE_LIMIT_PER_MINUTE="60",
+        MAX_REQUEST_BYTES="65536",
+        REQUEST_TIMEOUT_S="30",
+        Z3_TIMEOUT_MS="5000",
+        PYTHONPATH="",
+    )
+    log = open(tmp / f"{step}-server.log", "w+", encoding="utf-8")  # noqa: SIM115
+    server = subprocess.Popen(
+        [python, "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", str(port)],
+        cwd=ROOT / "Backend",
+        env=env,
+        stdout=log,
+        stderr=subprocess.STDOUT,
+    )
+    base = f"http://127.0.0.1:{port}"
+    try:
+        status = 0
+        for _ in range(60):
             try:
-                server.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                server.kill()
-            if results[-1] != ("smoke", "PASS"):
-                log.seek(0)
-                print(log.read()[-3000:])
-            log.close()
+                status, _ = _http("GET", f"{base}/health")
+                break
+            except OSError:
+                time.sleep(0.5)
+        if status != 200:
+            record(step, "FAIL", "API did not answer /health")
+            yield None
+        else:
+            yield base
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            server.kill()
+        if results and results[-1][0] == step and results[-1][1] != "PASS":
+            log.seek(0)
+            print(log.read()[-3000:])
+        log.close()
 
 
 def step_scan() -> None:
@@ -267,8 +278,11 @@ def step_frontend() -> None:
     ok = run([npm, "ci", "--no-audit", "--no-fund"], cwd=fe) == 0 and run([npm, "run", "build"], cwd=fe, env=env) == 0
     record("frontend build", "PASS" if ok else "FAIL")
     node = shutil.which("node") or "node"
-    units = run([node, "--no-warnings", "--experimental-strip-types", "scripts/check-backend-url.mjs"], cwd=fe)
-    record("frontend unit checks", "PASS" if units == 0 else "FAIL")
+    units = [
+        run([node, "--no-warnings", "--experimental-strip-types", f"scripts/{check}"], cwd=fe)
+        for check in ("check-backend-url.mjs", "check-labels.mjs")
+    ]
+    record("frontend unit checks", "PASS" if not any(units) else "FAIL")
     if not ok:
         record("client bundle has no secrets", "FAIL", "build failed, nothing to scan")
         return
@@ -283,23 +297,32 @@ def step_frontend() -> None:
 
 
 def _frontend_e2e(npm: str, fe: Path, password: str) -> None:
-    """Start the built UI (no backend behind it) and probe basic auth, CSRF guards and caching."""
+    """Start the built UI in front of a real API and probe basic auth, CSRF guards, caching and the two-step flow."""
+    with tempfile.TemporaryDirectory(prefix="ta-ui-", ignore_cleanup_errors=True) as tmp:
+        key = secrets.token_urlsafe(24)
+        with _api_server(sys.executable, Path(tmp), key, "frontend e2e") as api:
+            if api is not None:
+                _frontend_e2e_against(npm, fe, password, api, key)
+
+
+def _frontend_e2e_against(npm: str, fe: Path, password: str, api: str, key: str) -> None:
     port = _free_port()
     base = f"http://127.0.0.1:{port}"
     password += "-mật-khẩu"  # non-ASCII on purpose
     env = {
         **os.environ,
         "PORT": str(port),
-        "BACKEND_URL": "http://127.0.0.1:9",
-        "BACKEND_API_KEY": "verify-unused-key-0000",
+        "BACKEND_URL": api,
+        "BACKEND_API_KEY": key,
         "BASIC_AUTH_USER": "verify",
         "BASIC_AUTH_PASSWORD": password,
     }
     token = base64.b64encode(f"verify:{password}".encode()).decode()
     auth = {"Authorization": f"Basic {token}"}
-    verify_url = f"{base}/api/v1/forensics/verify"
-    body = json.dumps({"user_input": "Hợp đồng trị giá 500 triệu, phạt 60 triệu"}).encode()
+    extract_url = f"{base}/api/v1/facts/extract"
+    body = json.dumps({"description": UI_ERASED}).encode()
     as_json = {**auth, "Content-Type": "application/json"}
+    same_site = {**as_json, "Origin": base, "Sec-Fetch-Site": "same-origin"}
     refusals = {
         # Empty, not absent: Next.js would fill an absent variable from a local Frontend/.env* file.
         "refuses to start without BACKEND_URL": _refuses_to_start(npm, fe, {**env, "BACKEND_URL": ""}),
@@ -324,28 +347,67 @@ def _frontend_e2e(npm: str, fe: Path, password: str) -> None:
             == 200,
             "pages not cacheable": "no-store"
             in (_request("GET", base + "/", headers=auth)[1].get("Cache-Control") or ""),
-            "text/plain POST -> 415": _request("POST", verify_url, body, {**auth, "Content-Type": "text/plain"})[0]
+            "text/plain POST -> 415": _request("POST", extract_url, body, {**auth, "Content-Type": "text/plain"})[0]
             == 415,
-            "cross-site POST -> 403": _request("POST", verify_url, body, {**as_json, "Sec-Fetch-Site": "cross-site"})[0]
-            == 403,
-            "foreign Origin POST -> 403": _request(
-                "POST", verify_url, body, {**as_json, "Origin": "https://evil.example"}
-            )[0]
-            == 403,
-            "same-origin POST reaches backend (502)": _request(
-                "POST", verify_url, body, {**as_json, "Origin": base, "Sec-Fetch-Site": "same-origin"}
-            )[0]
-            == 502,
-            "unlisted route -> 404": _request("POST", f"{base}/api/v1/audit", body, as_json)[0] == 404,
-            "oversized POST -> 413": _request("POST", verify_url, b'{"user_input":"' + b"a" * 40_000 + b'"}', as_json)[
+            "cross-site POST -> 403": _request("POST", extract_url, body, {**as_json, "Sec-Fetch-Site": "cross-site"})[
                 0
             ]
+            == 403,
+            "foreign Origin POST -> 403": _request(
+                "POST", extract_url, body, {**as_json, "Origin": "https://evil.example"}
+            )[0]
+            == 403,
+            "unlisted route -> 404": _request("POST", f"{base}/api/v1/audit", body, same_site)[0] == 404,
+            "old one-step UI route -> 404": _request(
+                "POST", f"{base}/api/v1/forensics/verify", json.dumps({"user_input": UI_ERASED}).encode(), same_site
+            )[0]
+            == 404,
+            "oversized POST -> 413": _request(
+                "POST", extract_url, b'{"description":"' + b"a" * 40_000 + b'"}', as_json
+            )[0]
             == 413,
+            **_two_step_through_proxy(base, body, same_site),
         }
     finally:
         _stop_tree(proc)
     failed = [name for name, ok in {**refusals, **checks}.items() if not ok]
     record("frontend e2e", "FAIL" if failed else "PASS", "; ".join(failed))
+
+
+# The UI's own example of a misread safeguard: the keyword reader sees "mã hóa" and says encrypted.
+UI_ERASED = "Hệ thống chấm công lưu vân tay 2.000 nhân viên, mã hóa đã bị xóa từ tháng trước, có phân quyền truy cập."
+
+
+def _two_step_through_proxy(base: str, body: bytes, headers: dict) -> dict[str, bool]:
+    """Extract, correct the misread row, verify, reuse the sheet, read the log: all via the UI's proxy."""
+    status, _, raw = _request("POST", f"{base}/api/v1/facts/extract", body, headers)
+    if status != 200:
+        return {f"extract via proxy -> 200 (got {status})": False}
+    sheet = json.loads(raw)
+    rows = {f["name"]: f for s in sheet["scenarios"] for f in s["facts"]}
+    misread = rows.get("has_security_measures", {})
+    confirmed = {
+        s["scenario"]: {f["name"]: f["value"] for f in s["facts"] if f["used_by_rules"]} for s in sheet["scenarios"]
+    }
+    confirmed.setdefault("vn_data_protection", {})["has_security_measures"] = False
+    payload = json.dumps({"extraction_id": sheet["extraction_id"], "facts": confirmed}).encode()
+    status, _, raw = _request("POST", f"{base}/api/v1/facts/verify", payload, headers)
+    verdict = json.loads(raw) if status == 200 else {}
+    again = _request("POST", f"{base}/api/v1/facts/verify", payload, headers)[0]
+    status_log, _, raw_log = _request("GET", f"{base}/api/v1/forensics/audit?limit=5", headers=headers)
+    logged = json.loads(raw_log)["items"] if status_log == 200 else []
+    return {
+        "extract shows the misleading words as evidence": misread.get("value") is True
+        and any("mã hóa đã bị xóa" in e["text"] for e in misread.get("evidence", [])),
+        "corrected row -> violation, confirmed": verdict.get("status") == "violation"
+        and verdict.get("facts_confirmed") is True
+        and [c["fact"] for c in verdict.get("changed_facts", [])] == ["has_security_measures"],
+        "violation quotes the law": all(v.get("quote") for v in verdict.get("violations", [])),
+        "a used sheet -> 409": again == 409,
+        "log via proxy shows the confirmed record": any(
+            r["id"] == verdict.get("audit_id") and r["basis"] == "confirmed" for r in logged
+        ),
+    }
 
 
 def _refuses_to_start(npm: str, fe: Path, env: dict[str, str]) -> bool:

@@ -1,46 +1,24 @@
-// Display labels shared by the check page and the audit log.
-import type { AuditStatus } from '@/lib/api'
+// Words shown for statuses, areas and fact readings. Status is always said in words; colour only repeats it.
+import type { AuditStatus, FactRow, FactValue } from '@/lib/api'
 
 export const STATUS_LABELS: Record<AuditStatus, string> = {
   violation: 'Vi phạm',
   compliant: 'Tuân thủ các quy tắc đã kiểm tra',
   needs_review: 'Cần xem xét thêm',
-  needs_confirmation: 'Chưa thấy vi phạm, cần xác nhận dữ kiện',
-  out_of_scope: 'Ngoài phạm vi',
+  needs_confirmation: 'Chưa thấy vi phạm, dữ kiện chưa được xác nhận',
+  out_of_scope: 'Ngoài phạm vi kiểm tra',
 }
 
-export const STATUS_TONE: Record<AuditStatus, { text: string; ring: string; badge: string; glow: string }> = {
-  violation: {
-    text: 'text-red-400',
-    ring: 'ring-1 ring-red-400/25 shadow-[0_0_40px_rgba(239,68,68,0.12)]',
-    badge: 'bg-red-500/15 text-red-300 ring-1 ring-red-400/30',
-    glow: 'bg-red-500/20',
-  },
-  compliant: {
-    text: 'text-emerald-400',
-    ring: 'ring-1 ring-emerald-400/25 shadow-[0_0_40px_rgba(16,185,129,0.12)]',
-    badge: 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/30',
-    glow: 'bg-emerald-500/20',
-  },
-  needs_review: {
-    text: 'text-amber-400',
-    ring: 'ring-1 ring-amber-400/25',
-    badge: 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/30',
-    glow: 'bg-amber-500/15',
-  },
-  needs_confirmation: {
-    text: 'text-amber-400',
-    ring: 'ring-1 ring-amber-400/25',
-    badge: 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/30',
-    glow: 'bg-amber-500/15',
-  },
-  out_of_scope: {
-    text: 'text-slate-300',
-    ring: 'ring-1 ring-white/10',
-    badge: 'bg-white/5 text-slate-300 ring-1 ring-white/15',
-    glow: 'bg-slate-500/10',
-  },
+/** One sentence under the status, saying what it means for the reader. */
+export const STATUS_MEANING: Record<AuditStatus, string> = {
+  violation: 'Dữ kiện đã xác nhận cho thấy ít nhất một quy tắc bị vi phạm.',
+  compliant: 'Với dữ kiện đã xác nhận, mọi quy tắc áp dụng cho mô tả này đều được đáp ứng.',
+  needs_review: 'Còn dữ kiện chưa rõ, nên chưa kết luận được. Các câu hỏi còn mở nằm bên dưới.',
+  needs_confirmation: 'Kiểm tra một bước, chưa ai xác nhận dữ kiện, nên đây chưa phải kết luận tuân thủ.',
+  out_of_scope: 'Mô tả không thuộc lĩnh vực nào TrustAgent kiểm tra.',
 }
+
+export const STATUSES: AuditStatus[] = ['violation', 'needs_review', 'compliant', 'needs_confirmation', 'out_of_scope']
 
 export const SCENARIO_LABELS: Record<string, string> = {
   vn_data_protection: 'Bảo vệ dữ liệu cá nhân (NĐ 356/2025)',
@@ -52,7 +30,39 @@ export const SCENARIO_LABELS: Record<string, string> = {
   unknown: 'Chưa xác định',
 }
 
+export const AREAS = Object.keys(SCENARIO_LABELS).filter((s) => s !== 'unknown')
+
 export function scenarioLabel(scenario: string | null | undefined): string {
   if (!scenario) return SCENARIO_LABELS.unknown
   return SCENARIO_LABELS[scenario] ?? scenario
+}
+
+export const FACT_STATUS_LABELS: Record<FactRow['status'], string> = {
+  stated: 'Mô tả nêu rõ',
+  not_stated: 'Mô tả không nêu',
+  uncertain: 'Đọc không chắc',
+}
+
+/** The unit a number fact is counted in, read from its label. */
+export function unitOf(label: string): string {
+  if (label.includes('(đồng)')) return 'đồng'
+  if (label.includes('%')) return '%'
+  if (label.startsWith('Số giờ')) return 'giờ'
+  if (label.startsWith('Số năm')) return 'năm'
+  if (label.includes('ngày làm việc')) return 'ngày làm việc'
+  if (label.startsWith('Số ngày')) return 'ngày'
+  if (label.startsWith('Số chủ thể')) return 'người'
+  return ''
+}
+
+export function formatValue(value: FactValue, label = ''): string {
+  if (value === null) return 'Chưa rõ'
+  if (typeof value === 'boolean') return value ? 'Có' : 'Không'
+  const unit = unitOf(label)
+  return `${value.toLocaleString('vi-VN')}${unit ? ` ${unit}` : ''}`
+}
+
+/** The label as a direct question ("Đã áp dụng biện pháp bảo mật chưa?"). */
+export function asQuestion(label: string): string {
+  return label.endsWith('?') ? label : `${label}?`
 }

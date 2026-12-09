@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, field_validator
 
 # The verdict on facts a person confirmed (POST /api/v1/facts/verify).
 Status = Literal["compliant", "violation", "needs_review", "out_of_scope"]
@@ -30,6 +30,7 @@ CONTRACT_EXAMPLE_VIOLATION = {
         "nên phần bị vi phạm không thể lớn hơn). Ngoại lệ của Điều 266 Luật Thương mại không được xét."
     ),
     "legal_reference": "Điều 301 Luật Thương mại 2005",
+    "quote": "nhưng không quá 8% giá trị phần nghĩa vụ hợp đồng bị vi phạm, trừ trường hợp quy định tại Điều 266",
 }
 
 
@@ -51,6 +52,8 @@ class Violation(BaseModel):
     title: str
     detail: str
     legal_reference: str = Field(description="Điều, khoản và văn bản làm căn cứ")
+    # Records saved before quotes were returned have none; the UI then shows only the reference.
+    quote: str = Field("", description="Nguyên văn câu trong văn bản làm căn cứ")
 
 
 class MissingFact(BaseModel):
@@ -78,6 +81,10 @@ class FactRow(BaseModel):
     used_by_rules: bool = Field(
         description="Một quy tắc có thể áp dụng cho mô tả này đọc dữ kiện này, hoặc dữ kiện này quyết định quy tắc "
         "nào áp dụng"
+    )
+    needs_answer: bool = Field(
+        description="Máy chưa đọc được và một quy tắc có thể áp dụng không kết luận được nếu thiếu dữ kiện này: "
+        "người dùng cần trả lời hoặc chọn chưa rõ"
     )
 
 
@@ -126,7 +133,8 @@ class VerifyFactsRequest(BaseModel):
     extraction_id: uuid.UUID
     facts: dict[str, dict[str, StrictFactValue]] = Field(
         description="Dữ kiện đã xác nhận theo từng lĩnh vực của bản trích xuất: {scenario: {tên dữ kiện: giá trị}}. "
-        "Phải gửi mọi dữ kiện có used_by_rules; null nghĩa là chưa rõ."
+        "Phải gửi mọi dữ kiện có used_by_rules; null nghĩa là chưa rõ. Dữ kiện không gửi được coi là chưa rõ (null), "
+        "không bao giờ lấy giá trị máy đọc."
     )
 
 
@@ -196,6 +204,13 @@ class AuditRecord(BaseModel):
     id: str
     created_at: datetime
     user_input: str = Field(description="Mô tả đã ẩn thông tin định danh")
+
+    @field_validator("created_at")
+    @classmethod
+    def _utc(cls, value: datetime) -> datetime:
+        # Stored in UTC; SQLite returns it without a zone, which a browser would read as local time.
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+
     scenario_type: str
     status: AnyStatus
     basis: Literal["confirmed", "machine_read"] = Field(

@@ -149,6 +149,7 @@ class AuditPipeline:
                     "title": r.check.title,
                     "detail": r.check.violation(s.facts),
                     "legal_reference": r.check.citation,
+                    "quote": r.check.quote,
                 }
                 for s in sections
                 for r in s.evaluation.violations

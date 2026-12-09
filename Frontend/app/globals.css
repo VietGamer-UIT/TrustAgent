@@ -3,105 +3,82 @@
 @tailwind utilities;
 
 @layer base {
-  :root {
-    --background: 222 47% 4%;
-    --foreground: 210 40% 96%;
-    --card: 222 40% 7%;
-    --card-foreground: 210 40% 96%;
-    --popover: 222 40% 7%;
-    --popover-foreground: 210 40% 96%;
-    --primary: 173 80% 40%;
-    --primary-foreground: 222 47% 4%;
-    --secondary: 217 33% 12%;
-    --secondary-foreground: 210 40% 96%;
-    --muted: 217 28% 12%;
-    --muted-foreground: 215 16% 55%;
-    --accent: 186 90% 45%;
-    --accent-foreground: 222 47% 4%;
-    --destructive: 0 72% 45%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 217 25% 16%;
-    --input: 217 25% 16%;
-    --ring: 173 80% 40%;
-    --radius: 0.75rem;
-  }
-
-  * {
-    @apply border-border box-border;
-  }
-
   html {
-    @apply scroll-smooth;
+    background: theme('colors.paper');
+    color: theme('colors.ink.DEFAULT');
   }
 
   body {
-    @apply bg-background text-foreground antialiased;
-    font-feature-settings: "ss01" 1, "cv11" 1;
+    @apply font-sans text-sm antialiased;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* One visible focus ring everywhere, in the person's ink. */
+  :focus-visible {
+    outline: 3px solid theme('colors.pen.DEFAULT');
+    outline-offset: 2px;
   }
 
   ::selection {
-    background: rgba(45, 212, 191, 0.28);
-    color: #f8fafc;
+    background: theme('colors.marker.DEFAULT');
   }
 }
 
-::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb {
-  background: hsl(217 25% 22%);
-  border-radius: 99px;
-}
-::-webkit-scrollbar-thumb:hover { background: hsl(173 40% 35%); }
-
-@layer utilities {
-  .text-balance { text-wrap: balance; }
-
-  .surface-glass {
-    background: linear-gradient(
-      145deg,
-      rgba(17, 24, 39, 0.88) 0%,
-      rgba(10, 15, 24, 0.72) 100%
-    );
-    backdrop-filter: blur(18px);
-    border: 1px solid rgba(148, 163, 184, 0.12);
+@layer components {
+  .sheet {
+    @apply rounded-md border border-rule bg-sheet;
   }
 
-  .grid-atmosphere {
-    background-image:
-      linear-gradient(rgba(148, 163, 184, 0.04) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
-    background-size: 48px 48px;
+  .btn {
+    @apply inline-flex min-h-[44px] items-center justify-center rounded-md px-4 text-sm font-semibold;
   }
 
-  .noise-overlay::before {
-    content: '';
-    pointer-events: none;
-    position: absolute;
-    inset: 0;
-    opacity: 0.035;
-    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  .btn-primary {
+    @apply btn bg-pen text-white hover:bg-[#183f80] disabled:cursor-not-allowed disabled:bg-rule-strong;
+  }
+
+  .btn-quiet {
+    @apply btn border border-rule-strong bg-sheet text-ink hover:border-ink;
+  }
+
+  /* Evidence in the description: a highlighter stroke; the active fact's words get the stronger stroke. */
+  mark.evidence {
+    background: theme('colors.marker.DEFAULT');
+    color: inherit;
+    border-radius: 2px;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+  }
+
+  mark.evidence.is-active {
+    background: theme('colors.marker.strong');
+    box-shadow: 0 2px 0 theme('colors.ink.DEFAULT');
   }
 }
 
-@keyframes shimmer {
-  100% { transform: translateX(100%); }
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
 }
 
-.skeleton-shimmer {
-  position: relative;
-  overflow: hidden;
-  background: hsl(var(--muted));
-}
-.skeleton-shimmer::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  transform: translateX(-100%);
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    hsl(var(--border) / 0.45) 50%,
-    transparent 100%
-  );
-  animation: shimmer 1.6s infinite;
+@media print {
+  html,
+  body {
+    background: #fff;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .sheet {
+    border-color: #999;
+    break-inside: avoid;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
 }

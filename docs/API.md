@@ -187,6 +187,7 @@ Tra Cuu Luat.
 - `source` ("keyword" | "llm"): Bộ đọc từ khóa hay mô hình ngôn ngữ đề xuất giá trị
 - `evidence` (list[Evidence])
 - `used_by_rules` (boolean): Một quy tắc có thể áp dụng cho mô tả này đọc dữ kiện này, hoặc dữ kiện này quyết định quy tắc nào áp dụng
+- `needs_answer` (boolean): Máy chưa đọc được và một quy tắc có thể áp dụng không kết luận được nếu thiếu dữ kiện này: người dùng cần trả lời hoặc chọn chưa rõ
 
 ### LegalQueryRequest
 
@@ -226,7 +227,7 @@ Tra Cuu Luat.
 ### VerifyFactsRequest
 
 - `extraction_id` (string)
-- `facts` (object): Dữ kiện đã xác nhận theo từng lĩnh vực của bản trích xuất: {scenario: {tên dữ kiện: giá trị}}. Phải gửi mọi dữ kiện có used_by_rules; null nghĩa là chưa rõ.
+- `facts` (object): Dữ kiện đã xác nhận theo từng lĩnh vực của bản trích xuất: {scenario: {tên dữ kiện: giá trị}}. Phải gửi mọi dữ kiện có used_by_rules; null nghĩa là chưa rõ. Dữ kiện không gửi được coi là chưa rõ (null), không bao giờ lấy giá trị máy đọc.
 
 ### VerifyRequest
 
@@ -238,3 +239,4 @@ Tra Cuu Luat.
 - `title` (string)
 - `detail` (string)
 - `legal_reference` (string): Điều, khoản và văn bản làm căn cứ
+- `quote` (string, optional): Nguyên văn câu trong văn bản làm căn cứ
