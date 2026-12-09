@@ -313,3 +313,100 @@ def test_places_and_ordinary_words_stay(text):
 def test_name_redaction_changes_no_golden_verdict(pipeline):
     for case in GOLDEN:
         assert pipeline.run(redact_pii(case["text"])).status == pipeline.run(case["text"]).status, case["id"]
+
+
+# ── Step B review fixes ───────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("text", "deciding"),
+    [
+        (
+            "Hợp đồng cung cấp dịch vụ phần mềm trị giá 500 triệu VNĐ. Điều khoản phạt vi phạm được ghi là 60 triệu VNĐ.",
+            "contract_value_vnd",
+        ),
+        ("Hợp đồng mua bán trị giá 1 tỷ, phạt 5% giá trị phần nghĩa vụ bị vi phạm.", "penalty_percent_of_breached"),
+    ],
+)
+def test_facts_tied_by_an_axiom_are_used_by_rules(client, text, deciding):
+    sheet = extract(client, text)
+    assert fact(sheet, deciding)["used_by_rules"] is True
+    full = verify(client, sheet, machine_values(sheet)).json()
+    again = extract(client, text)
+    in_play = {
+        s["scenario"]: {f["name"]: f["value"] for f in s["facts"] if f["used_by_rules"]} for s in again["scenarios"]
+    }
+    only_in_play = verify(client, again, in_play).json()
+    assert only_in_play["status"] == full["status"]
+    assert only_in_play["changed_facts"] == []
+
+
+def test_wrong_key_memory_is_swept(tmp_path):
+    from api.security import RateLimiter
+
+    limiter = RateLimiter(3)
+    for i in range(3000):
+        limiter.record(f"198.51.100.{i}", now=1000.0)
+    limiter.record("203.0.113.1", now=1000.0 + 61)
+    assert len(limiter) == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("Họ và tên: NGUYỄN VĂN AN, nộp thuế trễ 10 ngày.", "NGUYỄN VĂN AN"),
+        ("Ông NGUYỄN VĂN AN cho biết", "NGUYỄN VĂN AN"),
+        ("Họ tên:Nguyễn Văn An.", "Nguyễn Văn An"),
+    ],
+)
+def test_capitalised_and_unspaced_names_are_redacted(text, name):
+    assert name not in redact_pii(text)
+
+
+@pytest.mark.parametrize(
+    "text", ["Danh sách khách hàng\nDữ liệu được mã hóa.", "Chi nhánh Bà Rịa - Vũng Tàu lưu dữ liệu khách hàng."]
+)
+def test_redaction_stays_on_the_line_and_keeps_bà_rịa(text):
+    assert redact_pii(text) == text
+
+
+def test_decomposed_diacritics_read_like_composed(client):
+    import unicodedata
+
+    text = "Hệ thống chấm công xử lý dữ liệu vân tay của 2.000 nhân viên, chưa phân quyền truy cập và chưa mã hóa."
+    sheet = extract(client, unicodedata.normalize("NFD", text))
+    assert [s["scenario"] for s in sheet["scenarios"]] == ["vn_data_protection"]
+    assert fact(sheet, "has_access_control")["value"] is False
+
+
+@pytest.mark.parametrize("quote", [".", "có", "  "])
+def test_a_one_word_llm_quote_is_no_evidence(tmp_path, monkeypatch, quote):
+    answer = {
+        "scenario_type": "vn_data_protection",
+        "facts": {"has_security_measures": {"value": True, "quote": quote}},
+        "confidence": 0.9,
+    }
+    monkeypatch.setattr(parser_module, "generate_json", lambda *a, **k: answer)
+    pipeline = AuditPipeline(make_settings(tmp_path, trustagent_llm_extraction=True, gemini_api_key="test-key"))
+    sheet = pipeline.extract("Hệ thống lưu vân tay nhân viên, có phân quyền truy cập.")
+    row = next(f for r in sheet.readings for f in r.facts if f.name == "has_security_measures")
+    assert row.status == "uncertain" and row.evidence == ()
+
+
+def test_a_person_can_add_an_area_the_reader_missed(client):
+    text = "Bên mình phát hành TP riêng lẻ, sổ sách năm ngoái kiểm toán xong rồi, bán cho cả khách lẻ không chuyên."
+    assert extract(client, text)["scenarios"] == []
+    r = client.post("/api/v1/facts/extract", json={"description": text, "scenarios": ["vn_bond"]}, headers=ACME)
+    assert [s["scenario"] for s in r.json()["scenarios"]] == ["vn_bond"]
+    bad = client.post("/api/v1/facts/extract", json={"description": text, "scenarios": ["unknown"]}, headers=ACME)
+    assert bad.status_code == 422
+
+
+def test_the_ui_knows_every_status_the_api_can_return():
+    from typing import get_args
+
+    from api.schemas import AnyStatus
+
+    ui = (REPO_ROOT / "Frontend" / "lib" / "api.ts").read_text(encoding="utf-8")
+    line = next(x for x in ui.splitlines() if x.startswith("export type AuditStatus"))
+    assert {s for s in get_args(AnyStatus) if f"'{s}'" not in line} == set()
