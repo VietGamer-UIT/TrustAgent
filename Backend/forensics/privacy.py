@@ -32,10 +32,12 @@ PLACEHOLDERS = (EMAIL, ACCOUNT, ID_CARD, PHONE, CARD, NAME)
 # cross-border rules read them; so does the province name "Bà Rịa".
 _UPPER = "".join(c for c in map(chr, range(0x41, 0x1F00)) if c.isupper() and c.isalpha())
 _LOWER = "".join(c for c in map(chr, range(0x61, 0x1F00)) if c.islower() and c.isalpha())
-_NAME_WORD = rf"[{_UPPER}](?:[{_LOWER}]*|[{_UPPER}]+)"
+# All-caps needs two words: one ("khách hàng VIP", "anh IT") is an acronym, not a name.
+_CAPS_WORD = rf"[{_UPPER}]+"
+_NAME = rf"[{_UPPER}][{_LOWER}]*(?:[ \t]+[{_UPPER}][{_LOWER}]*){{0,3}}|{_CAPS_WORD}(?:[ \t]+{_CAPS_WORD}){{1,3}}"
 _NAME_LABEL = re.compile(
     rf"\b((?:[Bb]à|[Ôô]ng|[Aa]nh|[Cc]hị|[Kk]hách hàng|[Hh]ọ(?: và)? tên)(?:[ \t]*:[ \t]*|[ \t]+))"
-    rf"(?!(?i:{COUNTRIES}|việt nam|quốc|rịa)\b)({_NAME_WORD}(?:[ \t]+{_NAME_WORD}){{0,3}})\b"
+    rf"(?!(?i:{COUNTRIES}|việt nam|quốc|rịa)\b)({_NAME})\b"
 )
 
 _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
