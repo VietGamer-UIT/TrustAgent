@@ -31,7 +31,7 @@ flowchart LR
     G --> H[(Audit log)]
 ```
 
-The parser finds every area the text mentions and pulls out amounts, day counts and yes/no facts. A fact the text does not state stays empty. For each rule, Z3 checks whether the stated facts prove a violation, prove compliance, or leave the question open; an open question becomes a needs-review answer that lists the missing facts. When several areas apply, the most severe status wins. Details are in [ARCHITECTURE.md](ARCHITECTURE.md).
+The parser finds every area the text mentions and pulls out amounts, day counts and yes/no facts, and records the words each fact was read from. A fact the text does not state stays empty. For each rule, Z3 checks whether the stated facts prove a violation, prove compliance, or leave the question open; an open question becomes a needs-review answer that lists the missing facts. When several areas apply, the most severe status wins. Details are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Run it
 
@@ -74,6 +74,10 @@ The answer (shortened):
   "confidence": 1.0
 }
 ```
+
+That call is the one-step check. Nobody has looked at the facts the parser read, so it never answers `compliant`: a text with no violation found comes back as `needs_confirmation`, with `facts_confirmed: false` and the fact table (value, status, source and the words each value was read from) in `scenarios`. A one-step violation is reported as such, since the facts that prove it are on the table for anyone to check.
+
+A `compliant` verdict needs two calls. `POST /api/v1/facts/extract` returns the redacted text, the fact table and an `extraction_id`. A person checks the table, fixes what the parser misread, and sends every fact the rules use back to `POST /api/v1/facts/verify` (`null` where the answer is unknown). Z3 decides on those values, and the answer lists the rows the person changed. The server keeps the fact table, not the original text, for 30 minutes (`EXTRACTION_TTL_MINUTES`), and each `extraction_id` can be confirmed once.
 
 The web UI (checker and audit log) runs from `Frontend/`:
 

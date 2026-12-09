@@ -21,9 +21,9 @@ Một mô tả có thể chạm nhiều lĩnh vực cùng lúc, chẳng hạn h�
 
 ## Cách TrustAgent ra kết luận
 
-Trước tiên hệ thống xóa các thông tin định danh như email, số điện thoại, CCCD, số tài khoản khỏi mô tả. Sau đó bộ đọc từ khóa nhận ra lĩnh vực và lấy ra các dữ kiện: số tiền, số ngày, có hay chưa có một biện pháp nào đó. Bộ giải logic Z3 đối chiếu dữ kiện với từng quy tắc. Nếu dữ kiện chứng minh được vi phạm thì kết luận vi phạm; nếu chưa đủ để chứng minh điều gì thì kết luận cần xem xét thêm và hỏi lại phần còn thiếu.
+Trước tiên hệ thống xóa các thông tin định danh như email, số điện thoại, CCCD, số tài khoản, và tên người đứng sau "Ông", "Bà", "Anh", "Chị", "Khách hàng", "Họ tên" khỏi mô tả. Sau đó bộ đọc từ khóa nhận ra lĩnh vực và lấy ra các dữ kiện: số tiền, số ngày, có hay chưa có một biện pháp nào đó. Bộ giải logic Z3 đối chiếu dữ kiện với từng quy tắc. Nếu dữ kiện chứng minh được vi phạm thì kết luận vi phạm; nếu chưa đủ để chứng minh điều gì thì kết luận cần xem xét thêm và hỏi lại phần còn thiếu.
 
-Có thể bật Gemini để đọc những câu viết lạ. Gemini chỉ được điền những dữ kiện bộ đọc từ khóa để trống, và một kết luận tuân thủ vẫn phải dựa được trên dữ kiện từ khóa. Mặc định Gemini tắt.
+Có thể bật Gemini để đọc những câu viết lạ. Gemini chỉ được điền những dữ kiện bộ đọc từ khóa để trống, và phải trích đúng nguyên văn đoạn chữ làm căn cứ; trích không khớp thì dữ kiện bị đánh dấu không chắc. Mặc định Gemini tắt.
 
 ## Dùng thử
 
@@ -49,6 +49,10 @@ curl.exe -s http://127.0.0.1:8000/api/v1/audit -H "X-API-Key: <khóa>" -H "Conte
 ```
 
 Kết quả cho ví dụ này là vi phạm theo Điều 301 Luật Thương mại 2005: mức phạt 60 triệu đồng vượt 8% của 500 triệu đồng.
+
+Đây là kiểm tra một bước: chưa ai xem lại các dữ kiện bộ đọc lấy ra, nên kết quả không bao giờ là tuân thủ. Mô tả không thấy vi phạm sẽ nhận `needs_confirmation` (chưa thấy vi phạm, cần xác nhận dữ kiện), kèm `facts_confirmed: false` và bảng dữ kiện trong `scenarios`: giá trị, trạng thái, nguồn và đoạn chữ mà mỗi giá trị được đọc ra.
+
+Muốn có kết luận tuân thủ thì gọi hai bước. `POST /api/v1/facts/extract` trả văn bản đã che, bảng dữ kiện và một `extraction_id`. Người dùng rà bảng, sửa dòng đọc sai, rồi gửi mọi dữ kiện quy tắc cần tới `POST /api/v1/facts/verify` (chưa rõ thì gửi `null`). Z3 kết luận trên các giá trị đó, và kết quả liệt kê những dòng người dùng đã đổi. Máy chủ giữ bảng dữ kiện, không giữ văn bản gốc, trong 30 phút (`EXTRACTION_TTL_MINUTES`); mỗi `extraction_id` chỉ xác nhận được một lần.
 
 Giao diện web có hai trang, kiểm tra và nhật ký kiểm tra:
 
