@@ -296,8 +296,8 @@ class KeywordParser:
 _NEGATIONS = frozenset({"không", "chưa", "thiếu", "chẳng"})
 # A measure switched off is not in place, before or after it: "đã tắt mã hóa", "ngưng phân quyền",
 # "mã hóa đã bị gỡ bỏ", "mã hóa tạm ngưng"; "vô hiệu hóa" is matched as a phrase.
-_UNDONE = frozenset({"tắt", "ngừng", "ngưng", "dừng", "hủy", "gỡ", "bỏ"})
-_UNDONE_PHRASE = re.compile(r"\b(?:tắt|ngừng|ngưng|dừng|hủy|gỡ|bỏ|vô hiệu|từ chối|thu hồi)\b")
+_UNDONE = frozenset({"tắt", "ngừng", "ngưng", "dừng", "gỡ", "bỏ"})
+_UNDONE_PHRASE = re.compile(r"\b(?:tắt|ngừng|ngưng|dừng|gỡ bỏ|vô hiệu|từ chối)\b")
 # Later in the sentence, words that leave a measure in doubt: refused, revoked, a draft, only part of it.
 _DOUBT_LATER = re.compile(
     rf"{_UNDONE_PHRASE.pattern}|\b(?:bản nháp|dự thảo|mới chỉ|chưa hoàn (?:thành|tất)|chưa xong|một phần"
@@ -632,11 +632,31 @@ def extract_bond(text: str) -> BondFacts:
     )
 
 
-def _day_of_year(day: str, month: str) -> int | None:
+_DATE = r"(\d{1,2})\s*(?:/|-|\s+tháng\s+)\s*(\d{1,2})(?:\s*(?:/|-|\s+năm\s+)\s*(\d{4}))?\b"
+# "ngoại trừ thuế GTGT tháng 5", ", riêng thuế TNDN", ", trừ tháng 5"; not "đã trừ thuế đầu vào" or "khấu trừ".
+_TAX_EXCEPTION = re.compile(r"\bngoại (?:trừ|lệ)\b|[,;]\s*(?:riêng|trừ)\b|\btrừ (?:tháng|quý|kỳ|khoản)\b")
+_PAID_ON = re.compile(
+    rf"(?<!hạn )\b(?:nộp|đóng)(?![^.,;\d]{{0,25}}?(?:tờ khai|hồ sơ))[^.,;\d]{{0,25}}?(?:ngày\s*)?{_DATE}"
+)
+_DUE_ON = re.compile(rf"\bhạn(?: nộp| chót)?[^.,;\d]{{0,25}}?(?:ngày\s*)?{_DATE}")
+
+
+def _days_after(paid: re.Match[str], due: re.Match[str]) -> int | None:
+    """Days from the deadline to the payment; a deadline in late December paid in January crosses the year."""
     try:
-        return date(2001, int(month), int(day)).timetuple().tm_yday
+        if paid.group(3) and due.group(3):
+            d1 = date(int(paid.group(3)), int(paid.group(2)), int(paid.group(1)))
+            return (d1 - date(int(due.group(3)), int(due.group(2)), int(due.group(1)))).days
+        delta = (
+            date(2001, int(paid.group(2)), int(paid.group(1))) - date(2001, int(due.group(2)), int(due.group(1)))
+        ).days
     except ValueError:
         return None
+    if delta < -180:
+        return delta + 365
+    if delta > 180:
+        return delta - 365
+    return delta
 
 
 def extract_tax_mgmt(text: str) -> TaxMgmtFacts:
@@ -664,10 +684,9 @@ def extract_tax_mgmt(text: str) -> TaxMgmtFacts:
         ),
     )
     # Dates: "nộp ngày 25/4, hạn là 20/4" is five days late.
-    paid_on = re.search(r"\b(?:nộp|đóng)(?: vào)? ngày (\d{1,2})/(\d{1,2})\b", text)
-    due_on = re.search(r"\bhạn(?: nộp| chót)?(?: là)?(?: ngày)? (\d{1,2})/(\d{1,2})\b", text)
-    if paid_on and due_on:
-        delta = _day_of_year(*paid_on.groups()) - _day_of_year(*due_on.groups())
+    paid_on, due_on = _PAID_ON.search(text), _DUE_ON.search(text)
+    if paid_on and due_on and paid_on.start(1) != due_on.start(1):
+        delta = _days_after(paid_on, due_on)
         if delta is not None and delta > 0:
             late = True
             days_late = days_late if days_late is not None else delta
@@ -676,7 +695,7 @@ def extract_tax_mgmt(text: str) -> TaxMgmtFacts:
         re.search(r"(?:nộp|đóng)(?![^.,;]{0,40}?(?:tờ khai|hồ sơ))[^.,;]{0,40}?đúng (?:hạn|thời hạn)", text) is not None
     )
     # "đúng hạn, ngoại trừ thuế GTGT tháng 5": an exception the text does not settle.
-    if on_time and re.search(r"\b(?:ngoại trừ|riêng|(?<!khấu )trừ)\b", text):
+    if on_time and _TAX_EXCEPTION.search(text):
         on_time = False
     # Tax not paid at all ("vẫn chưa nộp", "không nộp thuế"): "đúng hạn" elsewhere in the text says nothing.
     if re.search(
@@ -774,7 +793,10 @@ _PENALTY_FIGURE_IN_CLAUSE = 60
 # Percentages are read to the end of the clause, however long ("5% ... (mức này có thể điều chỉnh lên 12%)").
 _PENALTY_CLAUSE_MAX = 240
 # A rate that repeats ("0,5% mỗi ngày", "5% cho mỗi lần vi phạm") has no total the text states: leave it open.
-_RECURRING = re.compile(r"\bmỗi\b|/\s*(?:ngày|lần)\b|\b(?:hằng|hàng) (?:ngày|tuần|tháng)\b|\bgấp\b")
+_RECURRING = re.compile(
+    r"[^.;,]{0,45}?(?:,\s*(?:tính|áp dụng|cộng)[^.;,]{0,20}?)?(?:\bmỗi\b|\btừng\b|\btheo (?:từng |số )?(?:ngày|lần|tuần|tháng)\b|\bmột ngày\b"
+    r"|\btrên (?:mỗi )?ngày\b|\bcộng dồn\b|\b(?:hằng|hàng) (?:ngày|tuần|tháng)\b|/\s*(?:ngày|lần)\b|\bgấp\b)"
+)
 # A penalty clause ends at a sentence break or where damages start ("và bồi thường thiệt hại 200 triệu"). It
 # does not end at "nhưng": "phạt 50 triệu, nhưng tái phạm là 150 triệu" still states a 150 million penalty.
 _PENALTY_CLAUSE_END = re.compile(r"\.(?:\s|$)|[;\n]|\bbồi thường\b")
@@ -849,7 +871,9 @@ def extract_contract_penalty(text: str) -> ContractPenaltyFacts:
             pct = Fraction(p.group(1).replace(",", "."))
             basis = text[p.end() : p.end() + 45]
             (pct_breached if re.search(r"phần[^.]{0,30}vi phạm|bị vi phạm", basis) else pct_contract).append(pct)
-    if any(_RECURRING.search(text, lo, hi) for lo, hi in clauses):
+    figures = [p.end() for lo, hi in clauses for p in _PERCENT_RE.finditer(text, lo, hi)]
+    figures += [a.end for a in penalty_amounts]
+    if any(_RECURRING.match(text, end) for end in figures):
         penalty_amounts, pct_breached, pct_contract = [], [], []
     if value_amt is None:
         value_amt = next(
