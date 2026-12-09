@@ -15,6 +15,14 @@
       "file": ".claude/skills/create-verification-skill/SKILL.md",
       "sha256": "d353973547bf8ad8977eca645f4cd4feaed0d32f4b43d1448f906b0a76c4d694"
     },
+    "frontend-design": {
+      "source": "github.com/anthropics/skills (skills/frontend-design)",
+      "commit": "41bbe19d1a1a7eaab5e7bb9050a417e5c6cffc8f",
+      "author": "Anthropic",
+      "license": "Apache-2.0",
+      "file": ".claude/skills/frontend-design/SKILL.md",
+      "sha256": "d91970639e9f5c37682ac7ab60094d35f1c7c1f38d731bd56396563aee10c1d3"
+    },
     "no-prose": {
       "source": "github.com/cursor/plugins (pstack)",
       "commit": "ecaecf2a4bcdf75d2e0ebfcd3a20dcdbcb2320a8",
