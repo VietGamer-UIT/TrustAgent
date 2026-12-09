@@ -7,6 +7,7 @@ the same functions the rules read them with) recognises. Identifier patterns app
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from forensics.semantic.money import quantity_spans
 from forensics.semantic.parser import COUNTRIES
@@ -26,14 +27,15 @@ CARD = "[CARD]"
 NAME = "[NAME]"
 PLACEHOLDERS = (EMAIL, ACCOUNT, ID_CARD, PHONE, CARD, NAME)
 
-# A person's name after an explicit label ("Ông Nguyễn Văn A", "khách hàng Trần Thị B", "Họ và tên: Lê C"): one to
-# four capitalised words. Country names stay ("khách hàng Hàn Quốc", "sang Anh"): the cross-border rules read them.
+# A person's name after an explicit label ("Ông Nguyễn Văn A", "khách hàng Trần Thị B", "Họ và tên: LÊ C"): one to
+# four capitalised or all-caps words on the same line. Country names stay ("khách hàng Hàn Quốc", "sang Anh"): the
+# cross-border rules read them; so does the province name "Bà Rịa".
 _UPPER = "".join(c for c in map(chr, range(0x41, 0x1F00)) if c.isupper() and c.isalpha())
 _LOWER = "".join(c for c in map(chr, range(0x61, 0x1F00)) if c.islower() and c.isalpha())
-_NAME_WORD = rf"[{_UPPER}][{_LOWER}]*"
+_NAME_WORD = rf"[{_UPPER}](?:[{_LOWER}]*|[{_UPPER}]+)"
 _NAME_LABEL = re.compile(
-    rf"\b((?:[Bb]à|[Ôô]ng|[Aa]nh|[Cc]hị|[Kk]hách hàng|[Hh]ọ(?: và)? tên)\s*:?\s+)"
-    rf"(?!(?i:{COUNTRIES}|việt nam|quốc)\b)({_NAME_WORD}(?:\s+{_NAME_WORD}){{0,3}})\b"
+    rf"\b((?:[Bb]à|[Ôô]ng|[Aa]nh|[Cc]hị|[Kk]hách hàng|[Hh]ọ(?: và)? tên)(?:[ \t]*:[ \t]*|[ \t]+))"
+    rf"(?!(?i:{COUNTRIES}|việt nam|quốc|rịa)\b)({_NAME_WORD}(?:[ \t]+{_NAME_WORD}){{0,3}})\b"
 )
 
 _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -112,7 +114,9 @@ def _redact_once(text: str) -> str:
 
 
 def redact_pii(text: str) -> str:
-    masked, kept = _mask_quantities(text)
+    # One form for every Vietnamese letter: keyboards that type "ệ" as "e" + combining marks would otherwise hide
+    # every keyword from the reader. The redacted text, and so every evidence offset, is in this form.
+    masked, kept = _mask_quantities(unicodedata.normalize("NFC", text))
     # Each pass can expose a neighbour: in "0912345678,0987654321" the second number starts after
     # "digit," and is only matched once the first has become a placeholder. Every change removes
     # digits, so this ends.
