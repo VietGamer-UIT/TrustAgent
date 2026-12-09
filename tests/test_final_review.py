@@ -81,9 +81,10 @@ def test_not_compliant(pipeline, text):
         ),
     ],
 )
-def test_a_measure_undone_later_is_shown_and_never_final(pipeline, text, facts, words):
-    extraction, outcome = pipeline.one_step(redact_pii(text))
-    assert outcome.status != "compliant"
+def test_a_measure_undone_later_is_in_the_evidence(pipeline, text, facts, words):
+    # One step never answers compliant (test_one_step_never_answers_compliant); what matters here is that the person
+    # confirming sees the words that undo the measure.
+    extraction, _ = pipeline.one_step(redact_pii(text))
     rows = {f.name: f for r in extraction.readings for f in r.facts}
     for name in facts:
         assert any(words in e.text for e in rows[name].evidence), name
