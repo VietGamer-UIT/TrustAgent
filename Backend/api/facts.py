@@ -65,7 +65,7 @@ async def verify(
     if not await extractions.mark_used(extraction_id):
         raise HTTPException(status.HTTP_409_CONFLICT, _USED)
     outcome = await run_blocking(request, pipeline.decide, confirmed, row.extraction_mode)
-    changed = changes(row.readings, confirmed)
+    changed = changes(row.readings, body.facts)
     record = await repo.save(
         user_input=row.redacted_text,
         outcome=outcome,

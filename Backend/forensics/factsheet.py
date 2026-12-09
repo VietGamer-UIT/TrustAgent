@@ -133,7 +133,8 @@ def summary(stored: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def confirm(stored: list[dict[str, Any]], submitted: dict[str, dict[str, Any]]) -> dict[ScenarioType, BaseModel]:
     """Validate the confirmed facts against the stored sheet: exactly its scenarios, every fact in play present
     (null = not known), values of the declared type (strict: no "yes" for a boolean, no 1 for True). A fact no rule
-    reads may be left out; it keeps the machine's value, so it is neither judged nor logged as a change."""
+    reads may be left out: it counts as not known (null), never as the machine's value, because a trigger the person
+    changed can bring a rule, and the facts it reads, into play."""
     expected = [r["scenario"] for r in stored]
     if set(submitted) != set(expected):
         raise ConfirmationError(
@@ -146,21 +147,20 @@ def confirm(stored: list[dict[str, Any]], submitted: dict[str, dict[str, Any]]) 
         if missing:
             raise ConfirmationError(f"Chưa xác nhận: {'; '.join(missing)}. Gửi null nếu chưa rõ.")
         try:
-            kept = {f["name"]: f["value"] for f in reading["facts"] if not f["used_by_rules"]}
-            confirmed[scenario] = FACT_MODELS[scenario].model_validate(kept | values, strict=True)
+            confirmed[scenario] = FACT_MODELS[scenario].model_validate(values, strict=True)
         except ValidationError as exc:
             fields = sorted({str(e["loc"][0]) for e in exc.errors() if e["loc"]})
             raise ConfirmationError(f"Giá trị không hợp lệ ({reading['scenario']}): {', '.join(fields)}.") from None
     return confirmed
 
 
-def changes(stored: list[dict[str, Any]], confirmed: dict[ScenarioType, BaseModel]) -> list[dict[str, Any]]:
-    """Rows whose confirmed value differs from what the machine read."""
+def changes(stored: list[dict[str, Any]], submitted: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Rows the person sent with a value different from what the machine read (left-out rows are not changes)."""
     out = []
     for reading in stored:
-        values = confirmed[ScenarioType(reading["scenario"])].model_dump()
+        values = submitted[reading["scenario"]]
         for fact in reading["facts"]:
-            if values[fact["name"]] != fact["value"]:
+            if fact["name"] in values and values[fact["name"]] != fact["value"]:
                 out.append(
                     {
                         "scenario": reading["scenario"],
