@@ -18,6 +18,7 @@ expect(STATUS_MEANING.compliant.includes('đã xác nhận'), 'compliant does no
 
 expect(formatValue(null) === 'Chưa rõ', 'null is not shown as unknown')
 expect(formatValue(false) === 'Không', 'false is not shown as Không')
+expect(formatValue(8.0004) === '8,0004', `a decimal is rounded when shown: ${formatValue(8.0004)}`)
 expect(formatValue(500000000, 'Giá trị hợp đồng (đồng)') === '500.000.000 đồng', formatValue(500000000, 'Giá trị hợp đồng (đồng)'))
 
 // Numbers are typed the way the UI shows them: a dot groups thousands, a comma marks decimals.

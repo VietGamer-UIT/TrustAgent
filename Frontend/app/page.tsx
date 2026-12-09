@@ -35,6 +35,8 @@ export default function CheckPage() {
   const [text, setText] = useState('')
   const [phase, setPhase] = useState<Phase>('input')
   const [sheet, setSheet] = useState<Extraction | null>(null)
+  // The description the current sheet and answers belong to: answers never carry into another description.
+  const [readFor, setReadFor] = useState('')
   const [areas, setAreas] = useState<string[]>([])
   const [answers, setAnswers] = useState<Record<string, Answer>>({})
   const [verdict, setVerdict] = useState<Verdict | null>(null)
@@ -58,6 +60,7 @@ export default function CheckPage() {
     const back = phase === 'input' || phase === 'reading' ? 'input' : 'review'
     setProblem(null)
     setPhase('reading')
+    const carry = description === readFor ? keep : {}
     try {
       const result = await extractFacts(description, named)
       const next: Record<string, Answer> = {}
@@ -65,9 +68,10 @@ export default function CheckPage() {
         for (const f of s.facts) {
           const key = keyOf(s.scenario, f.name)
           // Only what the person settled carries over; anything else is the new reading's proposal.
-          next[key] = keep[key]?.decided ? keep[key] : initialAnswer(f)
+          next[key] = carry[key]?.decided ? carry[key] : initialAnswer(f)
         }
       setSheet(result)
+      setReadFor(description)
       setAreas(named)
       setAnswers(next)
       setVerdict(null)
@@ -118,7 +122,7 @@ export default function CheckPage() {
   const rows = useMemo(() => sheet?.scenarios.flatMap((s) => s.facts.map((f) => ({ s, f }))) ?? [], [sheet])
   const unanswered = rows.filter(({ s, f }) => {
     const key = keyOf(s.scenario, f.name)
-    return mustSettle(f, asked.has(key)) && !answers[key]?.decided
+    return (mustSettle(f, asked.has(key)) && !answers[key]?.decided) || answers[key]?.invalid
   })
   const retry = () => {
     if (!problem) return
@@ -127,8 +131,7 @@ export default function CheckPage() {
   }
   const fixFacts = () => {
     // The open questions of this verdict become rows to answer in the next reading.
-    const open = new Set(verdict?.missing_facts.map((m) => m.fact))
-    setAsked(new Set(rows.filter(({ f }) => open.has(f.name)).map(({ s, f }) => keyOf(s.scenario, f.name))))
+    setAsked(new Set(verdict?.missing_facts.map((m) => keyOf(verdict.scenario, m.fact))))
     read(text, areas, answers)
   }
   const owners: EvidenceOwner[] = rows.map(({ s, f }) => ({ key: keyOf(s.scenario, f.name), label: f.label, evidence: f.evidence }))
@@ -344,6 +347,9 @@ export default function CheckPage() {
               onClick={() => {
                 setText('')
                 setAsked(new Set())
+                setAnswers({})
+                setSent([])
+                setReadFor('')
                 setSheet(null)
                 setVerdict(null)
                 show('input')

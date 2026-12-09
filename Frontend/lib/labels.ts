@@ -59,7 +59,7 @@ export function formatValue(value: FactValue, label = ''): string {
   if (value === null) return 'Chưa rõ'
   if (typeof value === 'boolean') return value ? 'Có' : 'Không'
   const unit = unitOf(label)
-  return `${value.toLocaleString('vi-VN')}${unit ? ` ${unit}` : ''}`
+  return `${value.toLocaleString('vi-VN', { maximumFractionDigits: 10 })}${unit ? ` ${unit}` : ''}`
 }
 
 /** A typed number, read the way the UI writes numbers (vi-VN): "." groups thousands, "," marks decimals, spaces

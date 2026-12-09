@@ -102,31 +102,39 @@ export interface ConfirmedFact {
 
 /** Every fact sent for the verdict, so the result (and its printout) shows what it rests on. */
 export function ConfirmedFacts({ facts }: { facts: ConfirmedFact[] }) {
+  const rests = facts.filter((f) => !f.unsettled)
+  const aside = facts.filter((f) => f.unsettled)
   if (!facts.length) return null
   return (
     <section aria-labelledby="confirmed-h">
       <h3 id="confirmed-h" className="text-base font-semibold">
-        Dữ kiện kết luận dựa vào ({facts.length})
+        Dữ kiện kết luận dựa vào ({rests.length})
       </h3>
       <ul className="mt-2 divide-y divide-rule border-y border-rule text-sm">
-        {facts.map((f) => (
+        {rests.map((f) => (
           <li key={f.key} className="flex flex-wrap justify-between gap-x-4 py-2">
             <span>{f.label}</span>
             <span>
-              <span className={cn('font-semibold', f.changed && 'text-pen')}>{formatValue(f.value, f.label)}</span>
+              {/* Blue as in step 2: a value the person chose other than what the text states. */}
+              <span className={cn('font-semibold', (f.changed || f.assumed) && 'text-pen')}>
+                {formatValue(f.value, f.label)}
+              </span>
               <span className="ml-2 text-xs text-ink-soft">
-                {f.unsettled
-                  ? '(máy không đọc được, không ảnh hưởng kết luận)'
-                  : f.changed
-                    ? '(người dùng đã sửa)'
-                    : f.assumed
-                      ? '(mô tả không nêu, người dùng xác nhận)'
-                      : '(người dùng xác nhận)'}
+                {f.changed
+                  ? '(người dùng đã sửa)'
+                  : f.assumed
+                    ? '(mô tả không nêu, người dùng xác nhận)'
+                    : '(người dùng xác nhận)'}
               </span>
             </span>
           </li>
         ))}
       </ul>
+      {aside.length > 0 && (
+        <p className="mt-2 text-xs text-ink-soft">
+          Để “Chưa rõ” (máy không đọc được, người dùng không nhập): {aside.map((f) => f.label).join('; ')}.
+        </p>
+      )}
     </section>
   )
 }

@@ -9,6 +9,8 @@ import { cn } from '@/lib/utils'
 export interface Answer {
   value: FactValue
   decided: boolean
+  /** Typed text that is not a number of the right kind: blocks the verdict until fixed. */
+  invalid?: boolean
 }
 
 export const keyOf = (scenario: string, name: string) => `${scenario}.${name}`
@@ -144,7 +146,7 @@ function FactLine({
         )}
         {!pending && !answer.decided && row.used_by_rules && row.value === null && (
           <p className="mt-2 text-xs text-ink-soft">
-            Máy không đọc được. Kết luận không phụ thuộc dòng này, nên để “Chưa rõ” nếu bạn không nhập.
+            Máy không đọc được. Với các giá trị máy đọc, kết luận không cần dòng này; để “Chưa rõ” nếu bạn không nhập.
           </p>
         )}
         {changed && (
@@ -242,7 +244,7 @@ function NumberEntry({
   const byPerson = answer.decided && (answer.value !== row.value || row.status !== 'stated')
   const guess = !answer.decided && typeof answer.value === 'number'
   const invalid = draft !== null && parseAmount(draft, integer) === null
-  const shown = draft ?? (typeof answer.value === 'number' ? answer.value.toLocaleString('vi-VN') : '')
+  const shown = draft ?? (typeof answer.value === 'number' ? answer.value.toLocaleString('vi-VN', { maximumFractionDigits: 10 }) : '')
   return (
     <div>
       <div className="flex flex-wrap items-stretch gap-2">
@@ -275,7 +277,7 @@ function NumberEntry({
               const parsed = parseAmount(raw, integer)
               // An empty box or a value that is not a number of the right kind settles nothing.
               if (parsed === undefined) onChange({ value: null, decided: false })
-              else if (parsed === null) onChange({ value: answer.value, decided: false })
+              else if (parsed === null) onChange({ value: answer.value, decided: false, invalid: true })
               else onChange({ value: parsed, decided: true })
             }}
             onBlur={() => !invalid && setDraft(null)}
