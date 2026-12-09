@@ -18,10 +18,10 @@ TrustAgent đối chiếu mô tả nghiệp vụ tiếng Việt của doanh nghi
 ```powershell
 python -m venv .venv; .venv\Scripts\python -m pip install -r requirements.txt -r requirements-dev.txt
 .venv\Scripts\python -m pytest                      # toàn bộ test
-.venv\Scripts\python scripts/verify.py              # mọi gate; --fast bỏ smoke, docker, frontend
-.venv\Scripts\python scripts/eval_golden.py         # 50 ca vàng, chế độ keyword
-.venv\Scripts\python scripts/gen_api_docs.py        # sinh lại docs/API.md sau khi đổi API
-.venv\Scripts\python scripts/smoke_prod.py --commit <sha>   # smoke bản deploy trên Render
+.venv\Scripts\python scripts/verify.py              # mọi gate; --fast bỏ smoke, docker, frontend; --frontend-only chỉ giao diện (e2e cần trình duyệt: Edge/Chrome có sẵn hoặc `npx playwright install chromium` trong Frontend)
+.venv\Scripts\python scripts/eval_golden.py         # ca vàng + bộ cách viết lạ; ngưỡng ở EVAL_GATES trong verify.py
+.venv\Scripts\python scripts/screenshots.py --channel msedge   # chụp lại docs/screenshots (API + UI thật); xem từng ảnh
+.venv\Scripts\python scripts/smoke_prod.py <URL công khai của API> --commit <sha>   # smoke bản deploy
 ```
 Chạy backend (dev, không cần key):
 ```powershell
@@ -31,7 +31,7 @@ Chạy giao diện (cần backend; key là một key trong `TRUSTAGENT_API_KEYS`
 ```powershell
 cd Frontend; npm ci; $env:BACKEND_URL="http://127.0.0.1:8000"; $env:BACKEND_API_KEY="<key>"; npm run dev
 ```
-Biến môi trường: `.env.example` và `Frontend/.env.local.example`. Docker: `docker compose up --build` sau khi điền `.env`. Deploy: Render Blueprint `render.yaml`, tự deploy khi `main` đổi.
+Biến môi trường: `.env.example` và `Frontend/.env.local.example`. Docker: `docker compose up --build` sau khi điền `.env`. Deploy: Render Blueprint `render.yaml` (hiện chưa có service TrustAgent nào trên Render; chỉ Việt tạo). Không ghi địa chỉ `*.onrender.com` cố định vào repo.
 
 ## Git
 - Nhánh `feature/`, `fix/`, `refactor/`, `chore/` + tên ngắn.

@@ -1,6 +1,8 @@
 # TrustAgent
 
-TrustAgent reads a short Vietnamese description of a business activity, such as a contract clause, a bond offering or a data breach, and checks it against 16 rules taken from Vietnamese laws and decrees. Each answer is one of four statuses: violation, compliant, needs review (with the questions that would settle it) or out of scope. Every violation cites the article it comes from. The Z3 solver makes the decision. A language model can be switched on to help read the text, but it never decides.
+TrustAgent reads a short Vietnamese description of a business activity, such as a contract clause, a bond offering or a data breach, and checks it against 16 rules taken from Vietnamese laws and decrees. The machine reads the facts and shows the words each one came from, a person confirms or corrects them, and the Z3 solver decides on the confirmed facts. Each answer is one of four statuses: violation, compliant, needs review (with the questions that would settle it) or out of scope. Every violation quotes the sentence of the law it comes from. A language model can be switched on to help read the text, but it never decides.
+
+![The fact table beside the description: the row "security measures" was read as yes from "mã hóa đã bị xóa từ tháng trước", and those words are highlighted](docs/screenshots/04-erased-before-desktop.png)
 
 Author: Đoàn Hoàng Việt. Tiếng Việt: [README.vi.md](README.vi.md).
 
@@ -24,18 +26,21 @@ flowchart LR
     A[Vietnamese text] --> B[PII redaction]
     B --> C[Keyword parser]
     B -. optional .-> D[Gemini proposes facts]
-    C --> E[Facts per scenario, Pydantic]
+    C --> E[Fact table with evidence]
     D -. fills gaps only .-> E
-    E --> F[Z3: entailment per rule]
-    F --> G[Vietnamese template + citations]
+    E --> P[Person confirms or corrects]
+    P --> F[Z3: entailment per rule]
+    F --> G[Vietnamese template + legal quotes]
     G --> H[(Audit log)]
 ```
 
-The parser finds every area the text mentions and pulls out amounts, day counts and yes/no facts. A fact the text does not state stays empty. For each rule, Z3 checks whether the stated facts prove a violation, prove compliance, or leave the question open; an open question becomes a needs-review answer that lists the missing facts. When several areas apply, the most severe status wins. Details are in [ARCHITECTURE.md](ARCHITECTURE.md).
+The parser finds every area the text mentions, pulls out amounts, day counts and yes/no facts, and records the words each fact was read from. A fact the text does not state stays empty. The person sees each fact next to those words, answers the questions the verdict depends on, and fixes rows the parser misread. For each rule, Z3 checks whether the confirmed facts prove a violation, prove compliance, or leave the question open; an open question becomes a needs-review answer that lists the missing facts. When several areas apply, the most severe status wins. Details are in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+Why the person is in the loop: a keyword reader sees "mã hóa" in "mã hóa đã bị xóa từ tháng trước" and reads encryption as in place. On its own that gives a compliant answer for a system whose encryption was removed. In the fact table the row shows exactly those words, the person changes it to "Không", and Z3 reports the violation.
 
 ## Run it
 
-You need Python 3.11. The web UI needs Node 20.9 or later (CI and Render use 22).
+You need Python 3.11. The web UI needs Node 20.9 or later (CI, Docker and Render use 22).
 
 Locally, with a development key setup:
 
@@ -75,14 +80,18 @@ The answer (shortened):
 }
 ```
 
-The web UI (checker and audit log) runs from `Frontend/`:
+That call is the one-step check. Nobody has looked at the facts the parser read, so it never answers `compliant`: a text with no violation found comes back as `needs_confirmation`, with `facts_confirmed: false` and the fact table (value, status, source and the words each value was read from) in `scenarios`. A one-step violation is reported as such, since the facts that prove it are on the table for anyone to check.
+
+A `compliant` verdict needs two calls. `POST /api/v1/facts/extract` returns the redacted text, the fact table and an `extraction_id`. A person checks the table, fixes what the parser misread, and sends every fact the rules use back to `POST /api/v1/facts/verify` (`null` where the answer is unknown). Z3 decides on those values, and the answer lists the rows the person changed. The server keeps the fact table, not the original text, for 30 minutes (`EXTRACTION_TTL_MINUTES`), and each `extraction_id` can be confirmed once.
+
+The web UI runs from `Frontend/`. It has the three steps (description, fact table, verdict) and the audit log, where each record says whether its facts were confirmed and which rows the person changed:
 
 ```bash
 cd Frontend && npm ci
 BACKEND_URL=http://127.0.0.1:8000 BACKEND_API_KEY=<your key> npm run dev    # http://localhost:3000
 ```
 
-The browser never sees the key: the Next.js server adds it when it forwards the three routes the UI uses (check, audit log list, one audit record) to the backend.
+The browser never sees the key: the Next.js server adds it when it forwards the four routes the UI uses (`facts/extract`, `facts/verify`, the audit log list and one audit record) to the backend. `python scripts/screenshots.py --channel msedge` rebuilds the UI, runs it against a fresh API and saves the main states at 1440 px and 375 px to `docs/screenshots/`.
 
 With Docker, fill `POSTGRES_PASSWORD`, `TRUSTAGENT_API_KEYS`, `FRONTEND_API_KEY` (one of those keys) and `BASIC_AUTH_USER` / `BASIC_AUTH_PASSWORD` in `.env`, then run `docker compose up --build`. The UI is on port 3000 behind basic auth.
 
@@ -90,7 +99,17 @@ The full API reference is [docs/API.md](docs/API.md), generated from the OpenAPI
 
 ## How well it reads Vietnamese
 
-`tests/fixtures/golden_cases.jsonl` holds 50 cases I wrote by hand. They have not been reviewed by a lawyer. A case counts as correct only when the area, the status and the set of violated rules all match. In the default keyword mode, 47 of 50 are correct (0.94):
+`tests/fixtures/golden_cases.jsonl` holds 50 cases I wrote by hand, each with the facts a careful reader would take from it (`gold_facts`). `tests/fixtures/unusual_phrasing.jsonl` holds 28 more, written to mislead the reader: a safeguard described as removed, refused, partial or undone in the next sentence. None of them has been reviewed by a lawyer. `python scripts/eval_golden.py` reports three numbers for each set:
+
+| | Golden (50) | Unusual phrasing (28) |
+| --- | --- | --- |
+| (a) verdict on the facts the machine read, no person involved | 47/50 | 4/28 |
+| (b) facts read the same as `gold_facts` | 302/316 (0.956) | 188/215 (0.874) |
+| (c) verdict when the confirmed facts are right (`gold_facts`) | 50/50 | 28/28 |
+
+(a) is what a one-step answer would get, and the unusual set shows why one-step answers are never `compliant`. (c) checks the rules themselves: with correct facts every case gets its expected verdict. For the unusual set the evaluation also checks the step in between: in all 28 cases, every row the misleading words made the machine read wrongly shows those words as its evidence, and correcting the misread rows gives the expected verdict (28/28). A row the machine left empty is not counted as misread: it goes as unknown unless the person fills it in, which can lead to needs review but never to a wrong compliant or violation. `scripts/verify.py` fails if any of these numbers drops.
+
+In the default keyword mode, 47 of 50 are correct on (a) (0.94), and CI fails if that drops below 0.94. Per area:
 
 | Area | Correct |
 | --- | --- |
@@ -102,14 +121,17 @@ The full API reference is [docs/API.md](docs/API.md), generated from the OpenAPI
 | Contract penalties | 7/8 |
 | Out of scope | 4/4 |
 
-The three misses are informal paraphrases that the keyword parser does not recognise, so they come back out of scope. CI fails if accuracy drops below 0.94. Run the evaluation with `python scripts/eval_golden.py`. The Gemini mode has not been measured.
+The three misses are informal paraphrases that the keyword parser does not recognise: two come back out of scope, and one (para-02) is read as tax management but left at needs review. The Gemini mode has not been measured.
 
 ## Limitations
 
 - An answer is only as correct as the encoded rules. TrustAgent covers 16 rules from six legal areas, and some articles are encoded only in part (see `TODO(legal-review)`).
 - A compliant answer means none of the checked rules is broken by what the text states. It does not mean the activity complies with Vietnamese law, and it is not legal advice.
 - The legal texts are copies made in 2026. When a decree is amended or replaced, the file and the rules must be updated by hand.
-- The keyword parser reads a fixed set of phrasings. Missing facts become questions, so many inputs end as needs review. But a safeguard described as switched off, refused or partial in a wording it does not know ("mã hóa đã bị xóa", "đăng ký thuế bị bác"), a repeating penalty phrased an unusual way, or a buyer it has no word for can still be read as in place, and the answer can then be compliant. Read compliant as "no violation found in the phrasings TrustAgent recognises" and have someone read the text before relying on it.
+- The keyword parser reads a fixed set of phrasings and can read a safeguard as in place when the text says it was removed. The fact table shows the words behind each value so a person can catch this, but only if they read it: the UI makes the person click each proposed value, but a person who clicks through without reading gets the machine's verdict. The evidence rule shows a qualifying clause with the facts read in the same sentence or the one next to it, and a sentence that opens with a contrast ("Tuy vậy") or points back ("đó", "này") with the nearest earlier facts; any other reference further back ("Biện pháp đầu tiên đã bị gỡ bỏ" two sentences after the measure) is not linked to that row.
+- Names are redacted only after a label (Ông, Bà, Anh, Chị, Khách hàng, Họ tên). A name written without one stays in the stored text.
+- Ten wrong API keys within a minute (`FAILED_KEY_LIMIT_PER_MINUTE`) lock out that client address until the minute has passed. Behind one shared NAT or proxy, one client's mistakes lock out everyone at that address. Set `TRUSTED_PROXY_HOPS` to the number of proxies in front of the API so the real client address is used.
+- There are no database migrations. An audit log created by an older version is refused at start with a message naming the missing columns; the only path today is to delete it (`docker compose down -v`) and lose its records.
 
 ## Check the repo
 
@@ -117,6 +139,6 @@ The three misses are informal paraphrases that the keyword parser does not recog
 python scripts/verify.py
 ```
 
-This runs ruff, pytest, the golden evaluation, a smoke test of the API in a clean virtualenv, `pip check`, a scan of tracked files for secrets, the Docker build, the frontend build and an end-to-end test of the UI proxy. A step whose tool is missing is reported as SKIPPED with the reason. On pushes to main and on every pull request, GitHub Actions runs ruff, pytest, the golden evaluation and the scan, builds the frontend, and runs gitleaks; `pip-audit` and `npm audit` report without failing the build.
+This runs ruff, pytest, the golden evaluation, a smoke test of the API in a clean virtualenv, `pip check`, a scan of tracked files for secrets, the Docker build, the frontend build and an end-to-end test of the UI: basic auth, the proxy guards, and the two-step check through the proxy against a running API. A step whose tool is missing is reported as SKIPPED with the reason. On pushes to main and on every pull request, GitHub Actions runs ruff, pytest, the golden evaluation and the scan, builds the frontend, and runs gitleaks; `pip-audit` and `npm audit` report without failing the build.
 
 Security notes are in [SECURITY.md](SECURITY.md).

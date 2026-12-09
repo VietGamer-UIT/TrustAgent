@@ -27,7 +27,6 @@ def pipeline(tmp_path):
         BIO + "có phân quyền, mã hóa đã bị gỡ bỏ.",
         BIO + "có phân quyền, mã hóa ngừng hoạt động.",
         BIO + "phân quyền và mã hóa đều đã bị gỡ bỏ.",
-        BIO + "có phân quyền và mã hóa, nhưng từ tháng 5 đã tắt cả hai.",
         BIO + "có phân quyền, đã ngưng mã hóa từ tháng trước.",
         BIO + "có phân quyền, mã hóa tạm ngưng để nâng cấp.",
         BIO + "có phân quyền, có mã hóa nhưng mã hóa đã bị vô hiệu hóa từ tháng 3.",
@@ -47,15 +46,48 @@ def pipeline(tmp_path):
         # Tax payments with an exception or a date after the deadline.
         "Công ty nộp thuế đúng hạn, ngoại trừ thuế GTGT tháng 5.",
         "Công ty nộp thuế đúng hạn. Thuế TNCN tháng 3 nộp ngày 25/4, hạn là 20/4.",
-        # A refused registration, a draft or partial impact assessment.
-        "Nhà cung cấp nước ngoài có doanh thu tại Việt Nam, việc đăng ký thuế đã bị từ chối.",
-        "Chuyển dữ liệu quan trọng ra nước ngoài, việc đánh giá tác động mới chỉ là bản nháp.",
-        "Chuyển dữ liệu quan trọng ra nước ngoài, đã đánh giá tác động cho lô dữ liệu năm 2023, các lô sau thì chưa.",
     ],
 )
 def test_not_compliant(pipeline, text):
     out = pipeline.run(redact_pii(text))
     assert out.status != "compliant", out.explanation
+
+
+# A measure undone, refused, drafted or partly done later in the sentence. The reader used to call these unsure from a
+# word list, which also flagged plain texts ("đã mã hóa ..., một phần dữ liệu lưu tại chi nhánh"). Now the person
+# confirming the facts decides: the one-step answer is never compliant, and the row shows the words that matter.
+@pytest.mark.parametrize(
+    ("text", "facts", "words"),
+    [
+        (
+            BIO + "có phân quyền và mã hóa, nhưng từ tháng 5 đã tắt cả hai.",
+            ("has_security_measures", "has_access_control"),
+            "đã tắt cả hai",
+        ),
+        (
+            "Nhà cung cấp nước ngoài có doanh thu tại Việt Nam, việc đăng ký thuế đã bị từ chối.",
+            ("has_registered",),
+            "đã bị từ chối",
+        ),
+        (
+            "Chuyển dữ liệu quan trọng ra nước ngoài, việc đánh giá tác động mới chỉ là bản nháp.",
+            ("impact_assessed",),
+            "mới chỉ là bản nháp",
+        ),
+        (
+            "Chuyển dữ liệu quan trọng ra nước ngoài, đã đánh giá tác động cho lô dữ liệu năm 2023, các lô sau thì chưa.",
+            ("impact_assessed",),
+            "các lô sau thì chưa",
+        ),
+    ],
+)
+def test_a_measure_undone_later_is_in_the_evidence(pipeline, text, facts, words):
+    # One step never answers compliant (test_one_step_never_answers_compliant); what matters here is that the person
+    # confirming sees the words that undo the measure.
+    extraction, _ = pipeline.one_step(redact_pii(text))
+    rows = {f.name: f for r in extraction.readings for f in r.facts}
+    for name in facts:
+        assert any(words in e.text for e in rows[name].evidence), name
 
 
 def test_a_late_payment_by_date_is_a_violation(pipeline):
@@ -149,3 +181,120 @@ def test_more_repeating_rates(pipeline, text):
 )
 def test_identifiers_with_words_before_them(text, secret):
     assert secret not in redact_pii(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "scenario", "want"),
+    [
+        (
+            "Hệ thống đã mã hóa và phân quyền truy cập dữ liệu vân tay nhân viên, một phần dữ liệu lưu tại chi nhánh.",
+            "vn_data_protection",
+            {"has_security_measures": True, "has_access_control": True},
+        ),
+        (
+            "Ứng dụng lưu dữ liệu khuôn mặt khách hàng, đã mã hóa AES-256 dù hợp đồng thuê máy chủ sắp hết hạn.",
+            "vn_data_protection",
+            {"has_security_measures": True},
+        ),
+        (
+            "Công ty đã phân quyền truy cập dữ liệu vân tay, từ chối mọi yêu cầu xem dữ liệu không có thẩm quyền.",
+            "vn_data_protection",
+            {"has_access_control": True},
+        ),
+        (
+            "Phát hành trái phiếu riêng lẻ, BCTC năm trước đã kiểm toán, dự thảo phương án phát hành đã được duyệt.",
+            "vn_bond",
+            {"has_audited_financials": True},
+        ),
+        (
+            "Doanh nghiệp chuyển dữ liệu quan trọng ra nước ngoài sau khi đã đánh giá tác động, mới chỉ chuyển một phần.",
+            "vn_data_law",
+            {"impact_assessed": True},
+        ),
+        (
+            "Hệ thống lưu vân tay nhân viên, đã mã hóa, phân quyền truy cập theo vai trò, tắt quyền của nhân viên nghỉ việc.",
+            "vn_data_protection",
+            {"has_security_measures": True, "has_access_control": True},
+        ),
+    ],
+)
+def test_a_plainly_stated_safeguard_is_read_as_stated(pipeline, text, scenario, want):
+    rows = {(r.scenario.value, f.name): f for r in pipeline.extract(text).readings for f in r.facts}
+    assert {name: rows[(scenario, name)].value for name in want} == want
+    assert all(rows[(scenario, name)].status == "stated" for name in want)
+
+
+# --- step D review: a qualifier sharing a clause with another fact, leading qualifiers, evidence bounds ---
+
+WITH_OTHER_FACT = [
+    (
+        "Hệ thống lưu vân tay nhân viên, có phân quyền và mã hóa, nhưng từ tháng 5 đã tắt cả hai và không chuyển "
+        "dữ liệu ra nước ngoài.",
+        ("has_security_measures", "has_access_control"),
+        "đã tắt cả hai",
+    ),
+    (
+        "Công ty phát hành trái phiếu riêng lẻ, có BCTC đã kiểm toán. Báo cáo đó bị thu hồi và trái phiếu chỉ bán "
+        "cho nhà đầu tư chứng khoán chuyên nghiệp.",
+        ("has_audited_financials",),
+        "bị thu hồi",
+    ),
+    (
+        "Dù đã bị gỡ bỏ từ tháng 5, mã hóa và phân quyền truy cập vẫn được ghi trong quy trình của hệ thống lưu vân "
+        "tay nhân viên.",
+        ("has_security_measures", "has_access_control"),
+        "đã bị gỡ bỏ",
+    ),
+    (
+        "Lưu ý: các biện pháp dưới đây đã ngừng từ tháng 5. Hệ thống lưu vân tay nhân viên, có mã hóa, có phân "
+        "quyền truy cập.",
+        ("has_security_measures", "has_access_control"),
+        "đã ngừng",
+    ),
+    (
+        "Hệ thống lưu vân tay 500 nhân viên, có mã hóa và phân quyền truy cập. Máy chủ đặt tại Hà Nội. Tuy vậy, từ "
+        "tháng trước tính năng đó đã bị gỡ bỏ.",
+        ("has_security_measures",),
+        "đã bị gỡ bỏ",
+    ),
+]
+
+
+@pytest.mark.parametrize("text,facts,words", WITH_OTHER_FACT)
+def test_a_qualifier_reaches_the_rows_it_undoes(pipeline, text, facts, words):
+    rows = {f.name: f for r in pipeline.extract(redact_pii(text)).readings for f in r.facts}
+    for name in facts:
+        assert any(words in e.text for e in rows[name].evidence), name
+
+
+def test_unrelated_sentences_do_not_pile_into_the_evidence(pipeline):
+    text = " ".join(["Hệ thống lưu vân tay nhân viên có mã hóa."] + ["Văn phòng ở Hà Nội."] * 40)
+    rows = {f.name: f for r in pipeline.extract(text).readings for f in r.facts}
+    assert len(rows["has_security_measures"].evidence) <= 2
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Hệ thống lưu vân tay nhân viên, có thành lập và hoạt động bộ phận bảo mật, có mã hóa và đã phân quyền.",
+        "Công ty chuyển dữ liệu cá nhân của 20.000 khách hàng sang Nhật Bản và lập hồ sơ gửi Bộ Công an.",
+    ],
+)
+def test_a_row_never_shows_the_same_words_twice(pipeline, text):
+    for reading in pipeline.extract(redact_pii(text)).readings:
+        for f in reading.facts:
+            spans = [(e.start, e.end) for e in f.evidence]
+            inside = [a for a in spans for b in spans if a != b and b[0] <= a[0] and a[1] <= b[1]]
+            assert not inside, (f.name, [e.text for e in f.evidence])
+
+
+def test_sentences_that_say_nay_do_not_pile_into_the_evidence(pipeline):
+    text = " ".join(["Hệ thống lưu vân tay nhân viên có mã hóa."] + ["Văn phòng này ở Hà Nội."] * 40)
+    rows = {f.name: f for r in pipeline.extract(text).readings for f in r.facts}
+    assert len(rows["has_security_measures"].evidence) <= 4
+
+
+def test_song_song_is_not_a_contrast(pipeline):
+    text = "Hệ thống lưu vân tay nhân viên có mã hóa. Văn phòng ở Hà Nội. Song song, công ty mở thêm chi nhánh."
+    rows = {f.name: f for r in pipeline.extract(text).readings for f in r.facts}
+    assert not any("chi nhánh" in e.text for e in rows["has_security_measures"].evidence)

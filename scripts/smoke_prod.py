@@ -1,7 +1,7 @@
 """Smoke-test a deployed TrustAgent API.
 
-Usage: python scripts/smoke_prod.py [base_url] [--wait SECONDS] [--commit SHA]
-  base_url  default https://trustagent-api.onrender.com
+Usage: python scripts/smoke_prod.py BASE_URL [--wait SECONDS] [--commit SHA]
+  BASE_URL  the API's public URL, as the hosting dashboard shows it (required; there is no default)
   --wait    keep retrying /health this long first (Render free services sleep); default 180
   --commit  also wait until /health reports this commit (first 7 characters), i.e. the new deploy is live
 
@@ -21,7 +21,6 @@ import time
 import urllib.error
 import urllib.request
 
-DEFAULT_URL = "https://trustagent-api.onrender.com"
 SAMPLE = "Doanh nghiệp chậm nộp thuế 10 ngày"
 
 
@@ -56,7 +55,7 @@ def is_trustagent_health(status: int, body: bytes) -> bool:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Smoke-test a deployed TrustAgent API.")
-    parser.add_argument("base_url", nargs="?", default=DEFAULT_URL)
+    parser.add_argument("base_url", help="public URL of the deployed API, e.g. https://<service>.example.com")
     parser.add_argument("--wait", type=int, default=180)
     parser.add_argument("--commit", default=None)
     opts = parser.parse_args()

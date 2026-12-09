@@ -5,7 +5,7 @@
       "source": "this repository",
       "author": "Đoàn Hoàng Việt",
       "file": ".claude/skills/add-legal-rule/SKILL.md",
-      "sha256": "cf235a519105b63a0efb0463524daee42b1f54c3fb417bf1a6573ed1d12bd161"
+      "sha256": "2300dc38dd965b2155b7ced202d6241d073452e6367c3821d268e375112e6dd8"
     },
     "create-verification-skill": {
       "source": "github.com/cursor/plugins (pstack)",
@@ -14,6 +14,14 @@
       "license": "MIT",
       "file": ".claude/skills/create-verification-skill/SKILL.md",
       "sha256": "d353973547bf8ad8977eca645f4cd4feaed0d32f4b43d1448f906b0a76c4d694"
+    },
+    "frontend-design": {
+      "source": "github.com/anthropics/skills (skills/frontend-design)",
+      "commit": "41bbe19d1a1a7eaab5e7bb9050a417e5c6cffc8f",
+      "author": "Anthropic",
+      "license": "Apache-2.0",
+      "file": ".claude/skills/frontend-design/SKILL.md",
+      "sha256": "d91970639e9f5c37682ac7ab60094d35f1c7c1f38d731bd56396563aee10c1d3"
     },
     "no-prose": {
       "source": "github.com/cursor/plugins (pstack)",
@@ -226,7 +234,7 @@
       "source": "this repository",
       "author": "Đoàn Hoàng Việt",
       "file": ".claude/skills/trustagent-harness/SKILL.md",
-      "sha256": "19eccaaf70a27ca403ab1a27f2f441058725f052903a58c3b67a3f1016895af9"
+      "sha256": "86a8a644f88272a668af81e3484158c89df2e81733d511707427d8f237a5075c"
     },
     "verify-trustagent": {
       "source": "this repository",

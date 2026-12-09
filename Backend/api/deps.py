@@ -5,14 +5,16 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import asdict
-from typing import TypeVar
+from typing import Annotated, TypeVar
 
 import anyio.to_thread
-from fastapi import HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.schemas import AuditResult
-from forensics.database.repository import AuditRepository
-from forensics.pipeline import AuditOutcome, AuditPipeline
+from api.schemas import AuditResult, ScenarioFacts
+from forensics.database.repository import AuditRepository, ExtractionRepository
+from forensics.factsheet import as_record, summary
+from forensics.pipeline import AuditPipeline
 from forensics.privacy import redact_pii
 
 T = TypeVar("T")
@@ -27,9 +29,18 @@ def get_pipeline(request: Request) -> AuditPipeline:
     return request.app.state.pipeline
 
 
-async def get_repo(request: Request) -> AsyncGenerator[AuditRepository, None]:
+async def get_session(request: Request) -> AsyncGenerator[AsyncSession, None]:
+    # One session (one transaction) per request, shared by every repository below.
     async for session in request.app.state.db.session():
-        yield AuditRepository(session, get_tenant(request))
+        yield session
+
+
+def get_repo(request: Request, session: Annotated[AsyncSession, Depends(get_session)]) -> AuditRepository:
+    return AuditRepository(session, get_tenant(request))
+
+
+def get_extractions(request: Request, session: Annotated[AsyncSession, Depends(get_session)]) -> ExtractionRepository:
+    return ExtractionRepository(session, get_tenant(request))
 
 
 async def run_blocking(request: Request, fn: Callable[..., T], *args: object) -> T:
@@ -44,15 +55,17 @@ async def run_blocking(request: Request, fn: Callable[..., T], *args: object) ->
         ) from None
 
 
-async def run_and_record(
-    request: Request, text: str, pipeline: AuditPipeline, repo: AuditRepository
-) -> tuple[str, AuditOutcome]:
-    """Redact, run the pipeline under the deadline, store the redacted input."""
+async def one_step(request: Request, text: str, pipeline: AuditPipeline, repo: AuditRepository) -> AuditResult:
+    """Redact, read the facts and judge them in one call, store the redacted input. Nobody confirmed the facts,
+    so the answer is never compliant (see forensics.pipeline)."""
     clean = redact_pii(text)
-    outcome = await run_blocking(request, pipeline.run, clean)
-    record = await repo.save(user_input=clean, outcome=outcome)
-    return record.id, outcome
-
-
-def to_result(audit_id: str, outcome: AuditOutcome) -> AuditResult:
-    return AuditResult(audit_id=audit_id, is_compliant=outcome.is_compliant, **asdict(outcome))
+    extraction, outcome = await run_blocking(request, pipeline.one_step, clean)
+    stored = as_record(extraction.readings)
+    record = await repo.save(user_input=clean, outcome=outcome, basis="machine_read", machine_facts=summary(stored))
+    return AuditResult(
+        audit_id=record.id,
+        is_compliant=False,
+        facts_confirmed=False,
+        scenarios=[ScenarioFacts.model_validate(r) for r in stored],
+        **asdict(outcome),
+    )

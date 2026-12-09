@@ -1,7 +1,4 @@
-import { type ClassValue, clsx } from 'clsx'
-import { twMerge } from 'tailwind-merge'
-
-/** Merge Tailwind classes safely */
-export function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs))
+/** Join class names, skipping empty ones. */
+export function cn(...classes: Array<string | false | null | undefined>): string {
+  return classes.filter(Boolean).join(' ')
 }

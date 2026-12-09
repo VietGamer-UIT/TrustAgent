@@ -1,0 +1,7 @@
+# Regenerate with: python scripts/screenshots.py --channel msedge
+# Only the images the README shows are committed.
+*.png
+!04-erased-before-desktop.png
+!05-erased-after-mobile.png
+!06-violation-desktop.png
+!09-history-desktop.png

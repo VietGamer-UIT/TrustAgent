@@ -1,6 +1,8 @@
 # TrustAgent
 
-TrustAgent giúp doanh nghiệp nhỏ kiểm tra nhanh một hoạt động có vi phạm quy định nào đã được mã hóa hay không. Bạn mô tả hoạt động bằng vài câu tiếng Việt, ví dụ một điều khoản phạt trong hợp đồng, một đợt chào bán trái phiếu hay một sự cố lộ dữ liệu khách hàng. TrustAgent trả về một trong bốn kết luận: vi phạm, tuân thủ, cần xem xét thêm hoặc ngoài phạm vi. Mỗi vi phạm ghi rõ điều, khoản, văn bản làm căn cứ. Khi thiếu thông tin, hệ thống không đoán mà liệt kê câu hỏi cần bạn trả lời.
+TrustAgent giúp doanh nghiệp nhỏ kiểm tra nhanh một hoạt động có vi phạm quy định nào đã được mã hóa hay không. Bạn mô tả hoạt động bằng vài câu tiếng Việt, ví dụ một điều khoản phạt trong hợp đồng, một đợt chào bán trái phiếu hay một sự cố lộ dữ liệu khách hàng. Máy đọc các dữ kiện trong mô tả và chỉ ra đoạn chữ của từng dữ kiện, bạn xác nhận hoặc sửa, rồi bộ giải logic Z3 kết luận trên dữ kiện đã xác nhận. Kết luận là một trong bốn loại: vi phạm, tuân thủ, cần xem xét thêm hoặc ngoài phạm vi. Mỗi vi phạm kèm nguyên văn câu trong văn bản pháp luật làm căn cứ. Khi thiếu thông tin, hệ thống không đoán mà hỏi lại bạn.
+
+![Bảng dữ kiện bên cạnh mô tả: dòng biện pháp bảo mật được đọc là có từ đoạn "mã hóa đã bị xóa từ tháng trước", đoạn đó được tô sáng](docs/screenshots/04-erased-before-desktop.png)
 
 Tác giả: Đoàn Hoàng Việt. English: [README.md](README.md).
 
@@ -21,9 +23,11 @@ Một mô tả có thể chạm nhiều lĩnh vực cùng lúc, chẳng hạn h�
 
 ## Cách TrustAgent ra kết luận
 
-Trước tiên hệ thống xóa các thông tin định danh như email, số điện thoại, CCCD, số tài khoản khỏi mô tả. Sau đó bộ đọc từ khóa nhận ra lĩnh vực và lấy ra các dữ kiện: số tiền, số ngày, có hay chưa có một biện pháp nào đó. Bộ giải logic Z3 đối chiếu dữ kiện với từng quy tắc. Nếu dữ kiện chứng minh được vi phạm thì kết luận vi phạm; nếu chưa đủ để chứng minh điều gì thì kết luận cần xem xét thêm và hỏi lại phần còn thiếu.
+Trước tiên hệ thống xóa các thông tin định danh như email, số điện thoại, CCCD, số tài khoản, và tên người đứng sau "Ông", "Bà", "Anh", "Chị", "Khách hàng", "Họ tên" khỏi mô tả. Sau đó bộ đọc từ khóa nhận ra lĩnh vực và lấy ra các dữ kiện: số tiền, số ngày, có hay chưa có một biện pháp nào đó. Mỗi dữ kiện hiện bên cạnh đoạn chữ nó được đọc ra. Bạn trả lời các câu hỏi mà kết luận còn phụ thuộc, sửa dòng đọc sai, rồi Z3 đối chiếu dữ kiện đã xác nhận với từng quy tắc. Nếu dữ kiện chứng minh được vi phạm thì kết luận vi phạm; nếu chưa đủ để chứng minh điều gì thì kết luận cần xem xét thêm và hỏi lại phần còn thiếu.
 
-Có thể bật Gemini để đọc những câu viết lạ. Gemini chỉ được điền những dữ kiện bộ đọc từ khóa để trống, và một kết luận tuân thủ vẫn phải dựa được trên dữ kiện từ khóa. Mặc định Gemini tắt.
+Vì sao cần người xác nhận: bộ đọc từ khóa thấy chữ "mã hóa" trong câu "mã hóa đã bị xóa từ tháng trước" và hiểu là đã mã hóa. Nếu để máy tự kết luận, hệ thống có mã hóa đã bị gỡ vẫn được coi là tuân thủ. Trong bảng dữ kiện, dòng này hiện đúng đoạn chữ đó, bạn đổi thành "Không", và Z3 báo vi phạm.
+
+Có thể bật Gemini để đọc những câu viết lạ. Gemini chỉ được điền những dữ kiện bộ đọc từ khóa để trống, và phải trích đúng nguyên văn đoạn chữ làm căn cứ; trích không khớp thì dữ kiện bị đánh dấu không chắc. Mặc định Gemini tắt.
 
 ## Dùng thử
 
@@ -50,13 +54,17 @@ curl.exe -s http://127.0.0.1:8000/api/v1/audit -H "X-API-Key: <khóa>" -H "Conte
 
 Kết quả cho ví dụ này là vi phạm theo Điều 301 Luật Thương mại 2005: mức phạt 60 triệu đồng vượt 8% của 500 triệu đồng.
 
-Giao diện web có hai trang, kiểm tra và nhật ký kiểm tra:
+Đây là kiểm tra một bước: chưa ai xem lại các dữ kiện bộ đọc lấy ra, nên kết quả không bao giờ là tuân thủ. Mô tả không thấy vi phạm sẽ nhận `needs_confirmation` (chưa thấy vi phạm, cần xác nhận dữ kiện), kèm `facts_confirmed: false` và bảng dữ kiện trong `scenarios`: giá trị, trạng thái, nguồn và đoạn chữ mà mỗi giá trị được đọc ra.
+
+Muốn có kết luận tuân thủ thì gọi hai bước. `POST /api/v1/facts/extract` trả văn bản đã che, bảng dữ kiện và một `extraction_id`. Người dùng rà bảng, sửa dòng đọc sai, rồi gửi mọi dữ kiện quy tắc cần tới `POST /api/v1/facts/verify` (chưa rõ thì gửi `null`). Z3 kết luận trên các giá trị đó, và kết quả liệt kê những dòng người dùng đã đổi. Máy chủ giữ bảng dữ kiện, không giữ văn bản gốc, trong 30 phút (`EXTRACTION_TTL_MINUTES`); mỗi `extraction_id` chỉ xác nhận được một lần.
+
+Giao diện web có trang kiểm tra ba bước (mô tả, rà dữ kiện, kết luận) và trang nhật ký, nơi mỗi bản ghi cho biết dữ kiện đã được xác nhận chưa và người dùng đã sửa những dòng nào:
 
 ```powershell
 cd Frontend; npm ci; $env:BACKEND_URL="http://127.0.0.1:8000"; $env:BACKEND_API_KEY="<khóa>"; npm run dev
 ```
 
-Mở http://localhost:3000. Khóa API chỉ nằm ở máy chủ Next.js, trình duyệt không nhận được.
+Mở http://localhost:3000. Khóa API chỉ nằm ở máy chủ Next.js, trình duyệt không nhận được. Lệnh `python scripts/screenshots.py --channel msedge` dựng lại giao diện, chạy với một API mới và lưu ảnh các trạng thái chính ở khổ 1440 px và 375 px vào `docs/screenshots/`.
 
 Muốn chạy cả hệ thống bằng Docker, điền `POSTGRES_PASSWORD`, `TRUSTAGENT_API_KEYS`, `FRONTEND_API_KEY` (một trong các khóa ở trên), `BASIC_AUTH_USER` và `BASIC_AUTH_PASSWORD` vào `.env`, rồi chạy `docker compose up --build`. Giao diện ở cổng 3000, có mật khẩu.
 
@@ -64,13 +72,24 @@ Danh sách đầy đủ các API nằm ở [docs/API.md](docs/API.md).
 
 ## Độ chính xác khi đọc mô tả
 
-Tôi tự viết 50 ca thử trong `tests/fixtures/golden_cases.jsonl`; các ca này chưa được luật sư rà soát. Một ca chỉ tính là đúng khi đúng cả lĩnh vực, kết luận và danh sách quy tắc bị vi phạm. Ở chế độ từ khóa (mặc định), TrustAgent đúng 47/50 ca (0,94). Ba ca sai đều là cách nói khẩu ngữ mà bộ đọc từ khóa không nhận ra, nên bị xếp ngoài phạm vi. Chế độ Gemini chưa được đo.
+Tôi tự viết 50 ca thử trong `tests/fixtures/golden_cases.jsonl`, mỗi ca kèm các dữ kiện một người đọc cẩn thận sẽ rút ra (`gold_facts`), và 28 ca trong `tests/fixtures/unusual_phrasing.jsonl` được viết để đánh lừa bộ đọc: biện pháp đã bị gỡ, bị từ chối, chỉ làm một phần, hoặc bị hủy ở câu sau. Các ca này chưa được luật sư rà soát. Lệnh `python scripts/eval_golden.py` in ba con số cho mỗi bộ:
+
+| | Bộ chuẩn (50) | Bộ cách viết lạ (28) |
+| --- | --- | --- |
+| (a) kết luận trên dữ kiện máy đọc, không có người xác nhận | 47/50 ca (0,94) | 4/28 |
+| (b) dữ kiện đọc khớp `gold_facts` | 302/316 (0,956) | 188/215 (0,874) |
+| (c) kết luận khi dữ kiện xác nhận là đúng (`gold_facts`) | 50/50 | 28/28 |
+
+(a) là kết quả nếu để máy tự kết luận, và bộ cách viết lạ cho thấy vì sao kiểm tra một bước không bao giờ trả tuân thủ. (c) kiểm chính các quy tắc: dữ kiện đúng thì mọi ca đều ra kết luận như mong đợi. Với bộ cách viết lạ, cả 28 ca đều hiện đoạn chữ gây hiểu sai ở mọi dòng nó làm máy đọc sai, và sửa các dòng đọc sai thì ra đúng kết luận (28/28). Dòng máy để trống không tính là đọc sai: dòng đó được gửi là chưa rõ trừ khi người dùng điền, nên chỉ có thể dẫn tới cần xem xét thêm, không dẫn tới tuân thủ hay vi phạm sai. `scripts/verify.py` báo lỗi nếu bất kỳ con số nào giảm. Chế độ Gemini chưa được đo.
 
 ## Giới hạn
 
 - Kết quả chỉ đúng đến mức các quy tắc đã mã hóa đúng. Một số điều khoản mới được mã hóa một phần; những chỗ này đánh dấu `TODO(legal-review)` trong `Backend/forensics/rules/catalog.py`.
 - Kết luận tuân thủ nghĩa là mô tả không vi phạm quy tắc nào trong 16 quy tắc đã kiểm tra. Nó không bảo đảm hoạt động tuân thủ pháp luật Việt Nam và không phải ý kiến pháp lý. Hãy nhờ kế toán hoặc luật sư xác nhận trước khi quyết định.
 - Văn bản pháp luật trong hệ thống là bản sao năm 2026. Khi nghị định được sửa đổi hoặc thay thế, phải cập nhật văn bản và quy tắc bằng tay.
-- Bộ đọc từ khóa chỉ hiểu một số cách viết nhất định. Dữ kiện còn thiếu thì nó hỏi lại, nên nhiều mô tả nhận kết luận cần xem xét thêm. Nhưng nếu mô tả nói một biện pháp đã ngừng, bị từ chối hay chỉ làm một phần bằng cách viết nó không biết ("mã hóa đã bị xóa", "đăng ký thuế bị bác"), hoặc nêu mức phạt lặp lại hay người mua theo cách lạ, hệ thống vẫn có thể coi như biện pháp đang có và kết luận tuân thủ. Hãy hiểu tuân thủ là "không thấy vi phạm trong những câu hệ thống đọc được" và nhờ người đọc lại mô tả trước khi dựa vào kết quả.
+- Bộ đọc từ khóa chỉ hiểu một số cách viết và có thể đọc một biện pháp là đang có khi mô tả nói nó đã bị gỡ. Bảng dữ kiện hiện đoạn chữ của từng giá trị để người dùng phát hiện, nhưng chỉ khi họ đọc: giao diện bắt bấm xác nhận từng giá trị máy đề xuất, song bấm qua mà không đọc thì kết luận vẫn là kết luận của máy. Một mệnh đề bổ nghĩa được gắn vào dữ kiện đọc trong cùng câu hoặc câu liền kề; câu mở đầu bằng ý đối lập ("Tuy vậy") hoặc chỉ ngược lại ("đó", "này") được gắn vào dữ kiện gần nhất phía trước; câu nhắc lại xa hơn theo cách khác ("Biện pháp đầu tiên đã bị gỡ bỏ" sau hai câu) không được gắn vào dòng đó.
+- Tên người chỉ được che khi đứng sau nhãn (Ông, Bà, Anh, Chị, Khách hàng, Họ tên). Tên viết không có nhãn vẫn nằm trong văn bản được lưu.
+- Gửi sai khóa API 10 lần trong một phút (`FAILED_KEY_LIMIT_PER_MINUTE`) thì địa chỉ đó bị khóa đến hết phút. Nhiều người dùng chung một NAT hoặc proxy sẽ bị khóa cùng nhau; đặt `TRUSTED_PROXY_HOPS` bằng số proxy đứng trước API để hệ thống dùng đúng địa chỉ của từng người.
+- Chưa có cơ chế nâng cấp cơ sở dữ liệu. Nhật ký do phiên bản cũ tạo sẽ bị từ chối khi khởi động, kèm tên các cột còn thiếu; hiện chỉ có cách xóa nó (`docker compose down -v`) và mất các bản ghi cũ.
 
 Ghi chú bảo mật: [SECURITY.md](SECURITY.md).

@@ -7,8 +7,10 @@ the same functions the rules read them with) recognises. Identifier patterns app
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from forensics.semantic.money import quantity_spans
+from forensics.semantic.parser import COUNTRIES
 
 _SEP = r"[\s.\-–]?"
 # An identifier never starts inside a longer number ("1.000.000.000.000" holds no CCCD).
@@ -22,7 +24,45 @@ ACCOUNT = "[ACCOUNT]"
 ID_CARD = "[ID]"
 PHONE = "[PHONE]"
 CARD = "[CARD]"
-PLACEHOLDERS = (EMAIL, ACCOUNT, ID_CARD, PHONE, CARD)
+NAME = "[NAME]"
+PLACEHOLDERS = (EMAIL, ACCOUNT, ID_CARD, PHONE, CARD, NAME)
+
+# A person's name after an explicit label ("Ông Nguyễn Văn A", "khách hàng Trần Thị B", "Họ và tên: LÊ C"): one to
+# four capitalised or all-caps words on the same line. Country names stay ("khách hàng Hàn Quốc", "sang Anh"): the
+# cross-border rules read them; so does the province name "Bà Rịa".
+_UPPER = "".join(c for c in map(chr, range(0x41, 0x1F00)) if c.isupper() and c.isalpha())
+_LOWER = "".join(c for c in map(chr, range(0x61, 0x1F00)) if c.islower() and c.isalpha())
+# A name word is capitalised or all caps ("Nguyễn VĂN AN", "chị HOA"). A role acronym right after the label is not
+# a name and stays, and the name after it goes ("khách hàng VIP Nguyễn Văn B" -> "khách hàng VIP [NAME]").
+_TITLE = rf"[{_UPPER}][{_LOWER}]*"
+_CAPS = rf"[{_UPPER}]{{2,}}"
+# A function word in caps after a label is emphasis, not a name: hiding it would drop a negation ("khách hàng CHƯA
+# được mã hóa" must keep CHƯA, or the text reads as encrypted). Capitalised, it may be a name ("Ông Từ Văn An").
+_FUNCTION = (
+    "không|chưa|chẳng|đã|đang|sẽ|có|được|bị|đều|vẫn|cũng|phải|cần|là|và|hoặc|hay|nhưng|thì|mà|của|cho|với|tại|ở|"
+    "từ|đến|theo|về|này|đó|rất|chỉ|luôn|xóa|hủy|gỡ|tắt|ngừng"
+).upper()
+_ROLE = r"(?:VIP|IT|HR|KH|NV|CEO|CFO|CTO|COO|KTT|GĐ|PGĐ)"
+_NOT_A_NAME = rf"(?!(?i:{COUNTRIES}|việt nam|quốc|rịa)\b)(?!{_ROLE}\b)"
+_LABELS = r"bà|ông|anh|chị|khách hàng|họ(?: và)? tên"
+
+
+def _name_after(label: str, word: str) -> re.Pattern[str]:
+    return re.compile(rf"\b({label}(?:{_ROLE}[ \t]+)?){_NOT_A_NAME}({word}(?:[ \t]+{word}){{0,3}})\b")
+
+
+_NAME_LABELS = (
+    # A form field ("Họ và tên: TỪ VĂN AN"): any capitalised or all-caps words.
+    _name_after(rf"(?i:{_LABELS})[ \t]*:[ \t]*", rf"(?:{_TITLE}|{_CAPS})"),
+    # A label in running text: capitalised words, or all-caps words other than function words.
+    _name_after(
+        r"(?:[Bb]à|[Ôô]ng|[Aa]nh|[Cc]hị|[Kk]hách hàng|[Hh]ọ(?: và)? tên)[ \t]+",
+        rf"(?:{_TITLE}|(?!(?:{_FUNCTION})\b){_CAPS})",
+    ),
+    # A label in all caps means the text is all caps: only capitalised words can be told apart as a name
+    # ("ÔNG Nguyễn Văn An"); "KHÁCH HÀNG CHUYỂN SANG NHẬT BẢN" keeps its words.
+    _name_after(r"(?:BÀ|ÔNG|ANH|CHỊ|KHÁCH HÀNG|HỌ(?: VÀ)? TÊN)[ \t]+", rf"[{_UPPER}][{_LOWER}]+"),
+)
 
 _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+"), EMAIL),
@@ -100,11 +140,15 @@ def _redact_once(text: str) -> str:
 
 
 def redact_pii(text: str) -> str:
-    masked, kept = _mask_quantities(text)
+    # One form for every Vietnamese letter: keyboards that type "ệ" as "e" + combining marks would otherwise hide
+    # every keyword from the reader. The redacted text, and so every evidence offset, is in this form.
+    masked, kept = _mask_quantities(unicodedata.normalize("NFC", text))
     # Each pass can expose a neighbour: in "0912345678,0987654321" the second number starts after
     # "digit," and is only matched once the first has become a placeholder. Every change removes
     # digits, so this ends.
     while (redacted := _redact_once(masked)) != masked:
         masked = redacted
     masked = _LONG_NUMBER.sub(_long_number, masked)
+    for pattern in _NAME_LABELS:
+        masked = pattern.sub(rf"\g<1>{NAME}", masked)
     return _MASK.sub(lambda m: kept[ord(m.group(1)) - _MASK_BASE], masked)

@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from api import b2b, forensics
+from api import b2b, facts, forensics
 from api.security import SecurityMiddleware, parse_api_keys
 from forensics.config import Settings, get_settings
 from forensics.database.session import Database
@@ -64,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def health() -> dict[str, str]:
         return {"status": "ok", "version": VERSION, "commit": commit}
 
+    app.include_router(facts.router)
     app.include_router(b2b.router)
     app.include_router(forensics.router)
     if settings.enable_legacy_document_flow:
@@ -84,6 +85,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Multipart framing adds a little on top of the file itself.
         body_limits={UPLOAD_PATH: settings.upload_max_bytes + 16 * 1024},
         rate_limit_per_minute=settings.rate_limit_per_minute,
+        failed_key_limit_per_minute=settings.failed_key_limit_per_minute,
+        trusted_proxy_hops=settings.trusted_proxy_hops,
     )
     if settings.cors_origin_list:
         app.add_middleware(

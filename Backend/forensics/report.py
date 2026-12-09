@@ -21,6 +21,14 @@ SCENARIO_LABELS: dict[ScenarioType, str] = {
     ScenarioType.VN_CONTRACT_PENALTY: "Phạt vi phạm hợp đồng (Điều 301 Luật Thương mại 2005)",
 }
 
+# One-step answers rest on facts nobody confirmed; a text with no violation found gets this instead of compliant.
+NEEDS_CONFIRMATION = "needs_confirmation"
+NEEDS_CONFIRMATION_LABEL = "CHƯA THẤY VI PHẠM, CẦN XÁC NHẬN DỮ KIỆN"
+UNCONFIRMED_NOTE = (
+    "Các dữ kiện do máy đọc từ mô tả và chưa được người xác nhận. Chỉ kết luận được tuân thủ sau khi xác nhận "
+    "từng dữ kiện (POST /api/v1/facts/verify)."
+)
+
 STATUS_LABELS: dict[Status, str] = {
     Status.VIOLATION: "VI PHẠM",
     Status.COMPLIANT: "TUÂN THỦ các quy tắc đã kiểm tra",
@@ -39,8 +47,14 @@ class Section:
     unconfirmed: bool = False
 
 
-def explain(sections: list[Section], status: Status) -> str:
-    """The whole explanation: one block per scenario, the overall verdict first, the disclaimer last."""
+def _label(status: Status, machine_read: bool) -> str:
+    return NEEDS_CONFIRMATION_LABEL if machine_read and status == Status.COMPLIANT else STATUS_LABELS[status]
+
+
+def explain(sections: list[Section], status: Status, *, machine_read: bool = False) -> str:
+    """The whole explanation: one block per scenario, the overall verdict first, the disclaimer last.
+
+    machine_read: the facts were not confirmed by a person, so no block may read as compliant."""
     if status == Status.OUT_OF_SCOPE:
         areas = "; ".join(SCENARIO_LABELS.values())
         return "\n".join(
@@ -52,22 +66,24 @@ def explain(sections: list[Section], status: Status) -> str:
             ]
         )
     if len(sections) == 1:
-        lines = _section(sections[0])
+        lines = _section(sections[0], machine_read)
     else:
         lines = [
-            f"Kết luận chung: {STATUS_LABELS[status]}.",
+            f"Kết luận chung: {_label(status, machine_read)}.",
             f"Mô tả liên quan đến {len(sections)} lĩnh vực; kết luận chung lấy kết quả nặng nhất.",
         ]
         for section in sections:
-            lines += ["", *_section(section)]
+            lines += ["", *_section(section, machine_read)]
+    if machine_read and status == Status.COMPLIANT:
+        lines += ["", UNCONFIRMED_NOTE]
     return "\n".join([*lines, "", DISCLAIMER])
 
 
-def _section(section: Section) -> list[str]:
+def _section(section: Section, machine_read: bool) -> list[str]:
     evaluation, facts = section.evaluation, section.facts
     lines = [
         f"Lĩnh vực: {SCENARIO_LABELS[evaluation.scenario]}",
-        f"Kết luận: {STATUS_LABELS[evaluation.status]}.",
+        f"Kết luận: {_label(evaluation.status, machine_read)}.",
     ]
     if evaluation.timed_out:
         lines += ["", "Bộ giải logic hết thời gian trước khi kết luận được. Hãy rút gọn mô tả và thử lại."]

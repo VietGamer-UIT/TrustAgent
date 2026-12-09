@@ -16,7 +16,7 @@ A tenant lists, filters and opens its stored checks. It never sees another tenan
 
 ## Driving it with control.py
 
-Preconditions: at least one verify call made by `acme` in this run (see forensics-verify).
+Preconditions: at least one facts verify call made by `acme` in this run (see fact-confirmation).
 
 - **List.** Run `C call GET /api/v1/forensics/audit --save log-list`. 200, `total` equals the number of checks made.
 - **Filter.** Run `C call GET "/api/v1/forensics/audit?status=needs_review" --save log-filter`. Every item has `status` `needs_review`.

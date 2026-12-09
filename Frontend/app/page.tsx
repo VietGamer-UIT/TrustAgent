@@ -1,283 +1,394 @@
 'use client'
 
-import { useState } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { useMemo, useRef, useState } from 'react'
+import { ApiError, Extraction, FactValue, Verdict, errorMessage, extractFacts, verifyFacts } from '@/lib/api'
+import { AREAS, scenarioLabel } from '@/lib/labels'
+import { cn } from '@/lib/utils'
+import { DocumentView, EvidenceOwner } from '@/components/check/DocumentView'
+import { Answer, FactTable, initialAnswer, isAssumed, keyOf, mustSettle } from '@/components/check/FactTable'
+import type { ConfirmedFact } from '@/components/check/VerdictView'
 import {
-  Shield, Play, Loader2, CheckCircle2, XCircle, AlertTriangle, HelpCircle,
-  Sparkles, Zap, Scale, Clock,
-} from 'lucide-react'
-import {
-  forensicsVerify,
-  AuditResult,
-  AuditStatus,
-  MissingFact,
-  Violation,
-  extractErrorMessage,
-} from '@/lib/api'
-import { STATUS_LABELS, STATUS_TONE, scenarioLabel } from '@/lib/labels'
+  ChangedRows,
+  ConfirmedFacts,
+  DecisionSupportNote,
+  OpenQuestions,
+  StatusBlock,
+  ViolationList,
+} from '@/components/check/VerdictView'
 
-// Each example was run through the keyword engine; the comment is its result.
+type Phase = 'input' | 'reading' | 'review' | 'judging' | 'verdict'
+const MAX_CHARS = 2000
+
 const EXAMPLES = [
-  {
-    label: 'Sinh trắc học', // violation: DP-ACCESS
-    text: 'Hệ thống xử lý vân tay 500 nhân viên, chưa có phân quyền truy cập',
-  },
-  {
-    label: 'Tuân thủ', // compliant
-    text: 'Hệ thống chấm công bằng vân tay nhân viên, có phân quyền truy cập và mã hóa AES-256',
-  },
-  {
-    label: 'Chậm nộp thuế', // violation: TAX-LATE-PAYMENT
-    text: 'Doanh nghiệp chậm nộp thuế 10 ngày',
-  },
-  {
-    label: 'Trái phiếu', // violation: BOND-AUDITED-FS
-    text: 'Phát hành trái phiếu riêng lẻ 100 tỷ, chưa kiểm toán báo cáo tài chính',
-  },
-  {
-    label: 'Thiếu dữ kiện', // needs_review: asks for the breached value
-    text: 'Hợp đồng mua bán trị giá 500 triệu, phạt vi phạm 30 triệu',
-  },
+  'Hệ thống chấm công lưu vân tay 2.000 nhân viên, mã hóa đã bị xóa từ tháng trước, có phân quyền truy cập.',
+  'Công ty phát hành trái phiếu riêng lẻ, báo cáo tài chính năm trước đã kiểm toán, chỉ bán cho nhà đầu tư chứng khoán chuyên nghiệp, công bố kết quả chào bán sau 7 ngày.',
+  'Hợp đồng cung cấp dịch vụ phần mềm trị giá 500 triệu đồng, phạt vi phạm 60 triệu đồng.',
 ]
 
-const STATUS_ICON: Record<AuditStatus, typeof CheckCircle2> = {
-  violation: XCircle,
-  compliant: CheckCircle2,
-  needs_review: HelpCircle,
-  out_of_scope: AlertTriangle,
-}
+const STEPS: Array<[Phase[], string]> = [
+  [['input', 'reading'], 'Mô tả'],
+  [['review', 'judging'], 'Rà dữ kiện'],
+  [['verdict'], 'Kết luận'],
+]
 
-function ViolationCards({ violations }: { violations: Violation[] }) {
-  if (violations.length === 0) return null
-  return (
-    <div>
-      <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-        {violations.length} quy tắc bị vi phạm
-      </p>
-      <ul className="space-y-3">
-        {violations.map((v, i) => (
-          <motion.li
-            key={v.rule}
-            initial={{ opacity: 0, x: -10 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ delay: 0.06 + i * 0.05 }}
-            className="rounded-xl border border-red-500/25 bg-red-950/30 px-4 py-3.5"
-          >
-            <p className="text-sm font-semibold text-red-300">{v.title}</p>
-            <p className="mt-2 text-sm leading-relaxed text-slate-300">{v.detail}</p>
-            <p className="mt-2 text-xs text-slate-500">
-              Căn cứ: {v.legal_reference} <span className="font-mono text-slate-600">· {v.rule}</span>
-            </p>
-          </motion.li>
-        ))}
-      </ul>
-    </div>
+export default function CheckPage() {
+  const [text, setText] = useState('')
+  const [phase, setPhase] = useState<Phase>('input')
+  const [sheet, setSheet] = useState<Extraction | null>(null)
+  // The description the current sheet and answers belong to: answers never carry into another description.
+  const [readFor, setReadFor] = useState('')
+  const [areas, setAreas] = useState<string[]>([])
+  const [answers, setAnswers] = useState<Record<string, Answer>>({})
+  const [verdict, setVerdict] = useState<Verdict | null>(null)
+  // Rows the last verdict asked about: shown with the questions and settled by the person, even if no rule used
+  // them when the text was read (a changed answer can bring a rule, and its facts, into play).
+  const [asked, setAsked] = useState<ReadonlySet<string>>(new Set())
+  const [sent, setSent] = useState<ConfirmedFact[]>([])
+  // What failed, and what "Thử lại" does again, always with what is on screen at that moment.
+  const [problem, setProblem] = useState<{ message: string; retry: 'read' | 'judge' | 'reread'; named: string[] } | null>(
+    null,
   )
-}
+  const [active, setActive] = useState<ReadonlySet<string>>(new Set())
+  const topRef = useRef<HTMLHeadingElement>(null)
 
-function MissingFacts({ facts }: { facts: MissingFact[] }) {
-  if (facts.length === 0) return null
-  return (
-    <div className="rounded-xl border border-amber-400/20 bg-amber-950/20 px-4 py-3.5">
-      <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-amber-300/80">
-        Cần bổ sung để kết luận
-      </p>
-      <ul className="list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-slate-300">
-        {facts.map((f) => (
-          <li key={f.fact}>{f.question}</li>
-        ))}
-      </ul>
-      <p className="mt-2 text-xs text-slate-500">Thêm các thông tin này vào mô tả rồi kiểm tra lại.</p>
-    </div>
-  )
-}
+  const show = (next: Phase) => {
+    setPhase(next)
+    requestAnimationFrame(() => topRef.current?.focus())
+  }
 
-export default function ForensicsPage() {
-  const [input, setInput] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [result, setResult] = useState<AuditResult | null>(null)
-  const [error, setError] = useState<string | null>(null)
-
-  const runVerify = async () => {
-    if (input.trim().length < 3) {
-      setError('Vui lòng nhập mô tả hoạt động (ít nhất 3 ký tự).')
-      return
-    }
-    setLoading(true)
-    setError(null)
-    setResult(null)
+  async function read(description: string, named: string[], keep: Record<string, Answer> = {}) {
+    const back = phase === 'input' || phase === 'reading' ? 'input' : 'review'
+    setProblem(null)
+    setPhase('reading')
+    const carry = description === readFor ? keep : {}
     try {
-      const data = await forensicsVerify(input.trim())
-      setResult(data)
+      const result = await extractFacts(description, named)
+      const next: Record<string, Answer> = {}
+      for (const s of result.scenarios)
+        for (const f of s.facts) {
+          const key = keyOf(s.scenario, f.name)
+          // Only what the person settled carries over; anything else is the new reading's proposal.
+          next[key] = carry[key]?.decided ? carry[key] : initialAnswer(f)
+        }
+      setSheet(result)
+      setReadFor(description)
+      setAreas(named)
+      setAnswers(next)
+      setVerdict(null)
+      show('review')
     } catch (err) {
-      setError(extractErrorMessage(err))
-    } finally {
-      setLoading(false)
+      setPhase(back)
+      setProblem({ message: errorMessage(err), retry: 'read', named })
     }
   }
 
+  async function judge() {
+    if (!sheet) return
+    const facts: Record<string, Record<string, FactValue>> = {}
+    const confirmed: ConfirmedFact[] = []
+    for (const s of sheet.scenarios) {
+      facts[s.scenario] = {}
+      for (const f of s.facts) {
+        const key = keyOf(s.scenario, f.name)
+        const answer = answers[key]
+        // Every row the person settled, and every fact a rule uses (one left unsettled is one the verdict does not
+        // depend on: it goes as unknown). Never the machine's value unless the person kept it.
+        if (!answer.decided && !f.used_by_rules) continue
+        const value = answer.decided ? answer.value : null
+        facts[s.scenario][f.name] = value
+        confirmed.push({
+          key,
+          label: f.label,
+          value,
+          changed: answer.decided && value !== f.value,
+          assumed: isAssumed(f),
+          unsettled: !answer.decided,
+        })
+      }
+    }
+    setProblem(null)
+    setPhase('judging')
+    try {
+      setVerdict(await verifyFacts(sheet.extraction_id, facts))
+      setSent(confirmed)
+      show('verdict')
+    } catch (err) {
+      setPhase('review')
+      const stale = err instanceof ApiError && (err.status === 404 || err.status === 409)
+      setProblem({ message: errorMessage(err), retry: stale ? 'reread' : 'judge', named: areas })
+    }
+  }
+
+  const rows = useMemo(() => sheet?.scenarios.flatMap((s) => s.facts.map((f) => ({ s, f }))) ?? [], [sheet])
+  const unanswered = rows.filter(({ s, f }) => {
+    const key = keyOf(s.scenario, f.name)
+    return (mustSettle(f, asked.has(key)) && !answers[key]?.decided) || answers[key]?.invalid
+  })
+  const retry = () => {
+    if (!problem) return
+    if (problem.retry === 'judge') judge()
+    else read(text, problem.retry === 'read' ? problem.named : areas, answers)
+  }
+  const fixFacts = () => {
+    // The open questions of this verdict become rows to answer in the next reading.
+    setAsked(new Set(verdict?.missing_facts.map((m) => keyOf(m.scenario || verdict.scenario, m.fact))))
+    read(text, areas, answers)
+  }
+  const owners: EvidenceOwner[] = rows.map(({ s, f }) => ({ key: keyOf(s.scenario, f.name), label: f.label, evidence: f.evidence }))
+  const missingAreas = AREAS.filter((a) => !sheet?.scenarios.some((s) => s.scenario === a))
+  const current = STEPS.findIndex(([phases]) => phases.includes(phase))
 
   return (
-    <div className="relative mx-auto max-w-5xl px-6 py-10 md:px-10 md:py-14">
-      <motion.header
-        initial={{ opacity: 0, y: 18 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
-        className="mb-10"
-      >
-        <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-teal-400/20 bg-teal-400/10 px-3 py-1 text-[11px] font-medium uppercase tracking-[0.18em] text-teal-300">
-          <Sparkles className="h-3.5 w-3.5" />
-          TrustAgent · Forensics
-        </div>
-        <h1 className="font-display text-4xl font-bold tracking-tight text-white md:text-5xl">
-          Kiểm chứng pháp lý
-          <span className="block bg-gradient-to-r from-teal-300 via-cyan-300 to-sky-400 bg-clip-text text-transparent">
-            bằng toán học Z3
-          </span>
-        </h1>
-        <p className="mt-4 max-w-2xl text-base leading-relaxed text-slate-400">
-          Mô tả hoạt động bằng tiếng Việt. TrustAgent trích dữ kiện, đối chiếu với các quy tắc có
-          căn cứ trong văn bản luật, rồi dùng Z3 kết luận: vi phạm, tuân thủ, hoặc còn thiếu dữ kiện.
-        </p>
-
-        <div className="mt-5 flex flex-wrap gap-4 text-xs text-slate-500">
-          {[
-            { icon: Zap, t: 'Hiểu ngôn ngữ' },
-            { icon: Scale, t: 'Tra cứu luật' },
-            { icon: Shield, t: 'Chứng minh Z3' },
-          ].map(({ icon: Icon, t }) => (
+    <div>
+      <h1 ref={topRef} tabIndex={-1} className="text-xl font-bold outline-none">
+        Kiểm tra một mô tả nghiệp vụ
+      </h1>
+      <ol className="no-print mt-4 flex flex-wrap gap-x-6 gap-y-2 text-sm" aria-label="Các bước">
+        {STEPS.map(([, label], i) => (
+          <li
+            key={label}
+            aria-current={i === current ? 'step' : undefined}
+            className={cn('flex items-center gap-2', i === current ? 'font-semibold text-ink' : 'text-ink-soft')}
+          >
             <span
-              key={t}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/5 bg-white/[0.03] px-2.5 py-1.5"
+              className={cn(
+                'inline-flex h-7 w-7 items-center justify-center rounded-full border text-xs',
+                i === current ? 'border-ink bg-ink text-white' : i < current ? 'border-ink text-ink' : 'border-rule-strong',
+              )}
             >
-              <Icon className="h-3.5 w-3.5 text-teal-400/80" />
-              {t}
+              {i + 1}
             </span>
-          ))}
-        </div>
-      </motion.header>
+            {label}
+          </li>
+        ))}
+      </ol>
 
-      <motion.section
-        initial={{ opacity: 0, y: 16 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.08, duration: 0.5 }}
-        className="surface-glass relative overflow-hidden rounded-2xl p-5 md:p-7"
-      >
-        <label className="mb-2 block text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-          Mô tả hoạt động cần kiểm chứng
-        </label>
-        <textarea
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) runVerify()
-          }}
-          rows={4}
-          placeholder="Ví dụ: Hệ thống xử lý vân tay nhân viên, chưa có phân quyền truy cập…"
-          className="w-full resize-none rounded-xl border border-white/10 bg-ink-950/70 px-4 py-3.5 text-sm leading-relaxed text-slate-100 placeholder:text-slate-600 outline-none transition focus:border-teal-400/40 focus:ring-2 focus:ring-teal-400/20"
-        />
-
-        <div className="mt-4 flex flex-wrap gap-2">
-          {EXAMPLES.map((ex, i) => (
-            <motion.button
-              key={ex.label}
-              type="button"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.12 + i * 0.04 }}
-              onClick={() => setInput(ex.text)}
-              className="rounded-lg border border-white/8 bg-white/[0.03] px-3 py-1.5 text-left text-xs text-slate-400 transition hover:border-teal-400/30 hover:bg-teal-400/5 hover:text-teal-200"
-            >
-              <span className="mr-1.5 font-medium text-teal-500/80">{ex.label}</span>
-              {ex.text.length > 42 ? `${ex.text.slice(0, 42)}…` : ex.text}
-            </motion.button>
-          ))}
-        </div>
-
-        <div className="mt-6 flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={runVerify}
-            disabled={loading}
-            className="group relative inline-flex items-center gap-2 overflow-hidden rounded-xl bg-gradient-to-r from-teal-500 to-cyan-500 px-6 py-3 text-sm font-semibold text-ink-950 shadow-[0_0_28px_rgba(45,212,191,0.25)] transition hover:brightness-110 disabled:opacity-60"
-          >
-            {loading ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Play className="h-4 w-4 transition group-hover:translate-x-0.5" />
-            )}
-            {loading ? 'Đang kiểm chứng…' : 'Kiểm chứng ngay'}
+      {problem && (
+        <div role="alert" className="no-print mt-6 flex max-w-3xl flex-wrap items-center justify-between gap-3 rounded-md border border-caution bg-caution-wash px-4 py-3">
+          <p className="text-sm text-ink">
+            <span className="font-semibold text-caution">Chưa thực hiện được. </span>
+            {problem.message}
+          </p>
+          <button type="button" className="btn-quiet" onClick={retry}>
+            Thử lại
           </button>
-          <span className="text-[11px] text-slate-600">Ctrl / ⌘ + Enter</span>
         </div>
-      </motion.section>
+      )}
 
-      <AnimatePresence mode="wait">
-        {error && (
-          <motion.div
-            key="err"
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            className="mt-5 flex items-start gap-3 rounded-xl border border-red-500/30 bg-red-950/40 px-4 py-3 text-sm text-red-300"
-          >
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            {error}
-          </motion.div>
-        )}
-
-        {result && (() => {
-          const tone = STATUS_TONE[result.status]
-          const Icon = STATUS_ICON[result.status]
-          return (
-            <motion.div
-              key="res"
-              initial={{ opacity: 0, y: 20, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-              className="mt-6 space-y-4"
+      {(phase === 'input' || phase === 'reading') && (
+        <section className="mt-6 max-w-3xl" aria-labelledby="input-h">
+          <h2 id="input-h" className="sr-only">
+            Bước 1: mô tả
+          </h2>
+          <label htmlFor="description" className="block text-sm font-semibold">
+            Mô tả hành vi hoặc giao dịch
+          </label>
+          <p id="description-hint" className="mt-1 text-xs text-ink-soft">
+            Viết như khi trình bày với kế toán trưởng: làm gì, với dữ liệu hay khoản tiền nào, đã có biện pháp gì. Số
+            điện thoại, số tài khoản, tên người sau “Ông”, “Bà”… được che trước khi lưu.
+          </p>
+          <textarea
+            id="description"
+            aria-describedby="description-hint description-count"
+            value={text}
+            maxLength={MAX_CHARS}
+            onChange={(e) => setText(e.target.value)}
+            rows={7}
+            disabled={phase === 'reading'}
+            className="mt-3 block w-full rounded-md border border-rule-strong bg-sheet p-4 font-serif text-base leading-8 text-ink placeholder:text-ink-soft disabled:bg-paper"
+            placeholder="Ví dụ: Công ty phát hành trái phiếu riêng lẻ 100 tỷ đồng, báo cáo tài chính năm trước chưa được kiểm toán."
+          />
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+            <p id="description-count" className="text-xs text-ink-soft">
+              {text.length.toLocaleString('vi-VN')}/{MAX_CHARS.toLocaleString('vi-VN')} ký tự
+            </p>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={text.trim().length < 5 || phase === 'reading'}
+              onClick={() => {
+                setAsked(new Set())
+                read(text, [], {})
+              }}
             >
-              <div className={`surface-glass relative overflow-hidden rounded-2xl p-6 ${tone.ring}`}>
-                <div className={`absolute -right-8 -top-8 h-40 w-40 rounded-full blur-3xl ${tone.glow}`} />
+              {phase === 'reading' ? 'Đang đọc mô tả…' : 'Đọc dữ kiện'}
+            </button>
+          </div>
+          <p className="sr-only" aria-live="polite">
+            {phase === 'reading' ? 'Đang đọc mô tả' : ''}
+          </p>
+          {phase === 'input' && !text && (
+            <div className="mt-8 border-t border-rule pt-4">
+              <p className="text-xs font-semibold text-ink-soft">Chưa có mô tả? Thử một ví dụ:</p>
+              <ul className="mt-2 space-y-2">
+                {EXAMPLES.map((example) => (
+                  <li key={example}>
+                    <button
+                      type="button"
+                      onClick={() => setText(example)}
+                      className="min-h-[44px] w-full rounded-md border border-rule bg-sheet px-3 py-2 text-left font-serif text-sm text-ink hover:border-ink"
+                    >
+                      {example}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+      )}
 
-                <div className="relative flex flex-wrap items-center gap-4">
-                  <Icon className={`h-10 w-10 ${tone.text}`} />
-                  <div>
-                    <p className={`font-display text-2xl font-bold tracking-tight ${tone.text}`}>
-                      {STATUS_LABELS[result.status]}
-                    </p>
-                    <p className="mt-1 text-sm text-slate-400">{scenarioLabel(result.scenario)}</p>
-                    <p className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-500">
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="h-3 w-3" />
-                        {result.duration_ms.toFixed(0)} ms
-                      </span>
-                      <span title="Tỷ lệ dữ kiện cần cho các quy tắc đã có trong mô tả; khi trích bằng LLM, lấy mức thấp hơn giữa tỷ lệ này và độ tin cậy LLM tự báo">
-                        Độ tin cậy {Math.round(result.confidence * 100)}%
-                      </span>
-                      <span>{result.extraction_mode === 'llm' ? 'Trích bằng LLM' : 'Trích bằng từ khóa'}</span>
-                      <span className="font-mono">#{result.audit_id.slice(0, 8)}</span>
-                    </p>
-                  </div>
-                </div>
-
-                <div className="relative mt-5 rounded-xl border border-white/5 bg-ink-950/50 p-4">
-                  <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-                    Báo cáo kiểm chứng
-                  </p>
-                  <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-slate-300">
-                    {result.explanation}
-                  </pre>
+      {(phase === 'review' || phase === 'judging') && sheet && (
+        <section className="mt-6" aria-labelledby="review-h">
+          <h2 id="review-h" className="text-lg font-semibold">
+            Rà dữ kiện máy đã đọc
+          </h2>
+          <p className="mt-1 max-w-prose text-sm text-ink-soft">
+            Mỗi dòng là một dữ kiện các quy tắc cần, kèm đoạn chữ máy dựa vào. Ô viền đứt là giá trị máy đề xuất: bấm vào
+            để giữ, hoặc chọn giá trị khác. Nền đen là giá trị mô tả nêu rõ mà bạn giữ; nền xanh là giá trị bạn chọn khác
+            hoặc trả lời cho điều mô tả không nêu. Mọi dòng phải được xác nhận trước khi xem kết luận. Trỏ hoặc chuyển tới
+            một dòng để thấy đoạn chữ tương ứng trong mô tả.
+          </p>
+          <div className="mt-5 grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+            <div className="lg:sticky lg:top-6 lg:self-start">
+              <div className="sheet px-5 py-4">
+                <h3 className="text-xs font-semibold text-ink-soft">Mô tả (đã che dữ liệu cá nhân)</h3>
+                <div className="mt-2">
+                  <DocumentView text={sheet.redacted_text} owners={owners} active={active} onActivate={(k) => setActive(k ?? new Set())} />
                 </div>
               </div>
+            </div>
+            <div>
+              {sheet.scenarios.length === 0 ? (
+                <div className="sheet px-5 py-4">
+                  <p className="font-semibold">Máy không nhận ra lĩnh vực nào trong mô tả này.</p>
+                  <p className="mt-1 text-sm text-ink-soft">
+                    Nếu mô tả thuộc một lĩnh vực bên dưới, chọn lĩnh vực đó để máy đọc dữ kiện. Nếu không, kết luận sẽ là
+                    ngoài phạm vi kiểm tra.
+                  </p>
+                </div>
+              ) : (
+                <FactTable
+                  scenarios={sheet.scenarios}
+                  answers={answers}
+                  asked={asked}
+                  active={active}
+                  onAnswer={(key, answer) => setAnswers((prev) => ({ ...prev, [key]: answer }))}
+                  onActivate={(k) => setActive(k ?? new Set())}
+                />
+              )}
+              {missingAreas.length > 0 && (
+                <AddArea
+                  areas={missingAreas}
+                  disabled={phase === 'judging'}
+                  onAdd={(area) => read(text, [...new Set([...areas, ...sheet.scenarios.map((s) => s.scenario), area])], answers)}
+                />
+              )}
+            </div>
+          </div>
+          <div className="no-print sticky bottom-0 mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-rule-strong bg-paper py-3">
+            <p id="remaining" className={cn('text-sm', unanswered.length ? 'font-semibold text-caution' : 'text-ink-soft')} aria-live="polite">
+              {unanswered.length
+                ? `Còn ${unanswered.length} dòng cần trả lời hoặc xác nhận (chọn “Chưa rõ” nếu không biết).`
+                : 'Đã đủ dữ kiện để kết luận.'}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn-quiet" onClick={() => show('input')} disabled={phase === 'judging'}>
+                Sửa mô tả
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                aria-describedby="remaining"
+                disabled={unanswered.length > 0 || phase === 'judging'}
+                onClick={judge}
+              >
+                {phase === 'judging' ? 'Đang kết luận…' : 'Xem kết luận'}
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
 
-              <ViolationCards violations={result.violations} />
-              <MissingFacts facts={result.missing_facts} />
-            </motion.div>
-          )
-        })()}
-      </AnimatePresence>
+      {phase === 'verdict' && verdict && sheet && (
+        <section className="mt-6 max-w-4xl space-y-6" aria-label="Bước 3: kết luận">
+          <StatusBlock status={verdict.status} scenario={verdict.status === 'out_of_scope' ? undefined : verdict.scenario} />
+          {sent.some((f) => f.assumed && !f.changed) && (
+            <p className="text-sm text-ink">
+              {sent.filter((f) => f.assumed && !f.changed).length} dữ kiện mô tả không nêu, do người dùng trả lời; xem danh
+              sách dữ kiện bên dưới.
+            </p>
+          )}
+          <ViolationList violations={verdict.violations} />
+          <OpenQuestions missing={verdict.missing_facts} />
+          <ChangedRows changed={verdict.changed_facts} />
+          <ConfirmedFacts facts={sent} />
+          <section aria-labelledby="doc-h">
+            <h3 id="doc-h" className="text-base font-semibold">
+              Mô tả đã kiểm tra
+            </h3>
+            <p className="mt-2 max-w-prose whitespace-pre-wrap font-serif text-sm leading-7">{sheet.redacted_text}</p>
+            <p className="mt-1 text-xs text-ink-soft">
+              Lĩnh vực: {sheet.scenarios.map((s) => scenarioLabel(s.scenario)).join('; ') || 'không có'}. Mã kiểm tra:{' '}
+              {verdict.audit_id}
+            </p>
+          </section>
+          <DecisionSupportNote />
+          <div className="no-print flex flex-wrap gap-2">
+            <button type="button" className="btn-quiet" onClick={() => window.print()}>
+              In kết quả
+            </button>
+            <button type="button" className="btn-quiet" onClick={fixFacts}>
+              Sửa dữ kiện
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => {
+                setText('')
+                setAsked(new Set())
+                setAnswers({})
+                setSent([])
+                setReadFor('')
+                setSheet(null)
+                setVerdict(null)
+                show('input')
+              }}
+            >
+              Kiểm tra mô tả khác
+            </button>
+          </div>
+        </section>
+      )}
+    </div>
+  )
+}
+
+function AddArea({ areas, disabled, onAdd }: { areas: string[]; disabled: boolean; onAdd: (area: string) => void }) {
+  const [area, setArea] = useState(areas[0])
+  const chosen = areas.includes(area) ? area : areas[0]
+  return (
+    <div className="no-print mt-4 flex flex-col gap-2 sm:flex-row sm:items-end">
+      <div className="min-w-0 flex-1">
+        <label htmlFor="add-area" className="block text-xs font-semibold text-ink-soft">
+          Mô tả còn thuộc lĩnh vực khác?
+        </label>
+        <select
+          id="add-area"
+          value={chosen}
+          onChange={(e) => setArea(e.target.value)}
+          className="mt-1 min-h-[44px] w-full rounded-md border border-rule-strong bg-sheet px-3 text-sm"
+        >
+          {areas.map((a) => (
+            <option key={a} value={a}>
+              {scenarioLabel(a)}
+            </option>
+          ))}
+        </select>
+      </div>
+      <button type="button" className="btn-quiet" disabled={disabled} onClick={() => onAdd(chosen)}>
+        Đọc thêm lĩnh vực này
+      </button>
     </div>
   )
 }

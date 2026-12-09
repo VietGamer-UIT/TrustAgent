@@ -4,6 +4,8 @@
 
 import { NextRequest } from 'next/server'
 
+import { backendUrlProblem } from '@/lib/backend'
+
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
@@ -11,7 +13,8 @@ export const runtime = 'nodejs'
 const MAX_BODY_BYTES = 32_000
 
 const ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
-  ['POST', /^forensics\/verify$/],
+  ['POST', /^facts\/extract$/],
+  ['POST', /^facts\/verify$/],
   ['GET', /^forensics\/audit$/],
   ['GET', /^forensics\/audit\/[0-9a-f-]{36}$/],
 ]
@@ -68,7 +71,7 @@ async function forward(req: NextRequest, { params }: { params: Promise<{ path: s
 
   const backend = process.env.BACKEND_URL
   const apiKey = process.env.BACKEND_API_KEY
-  if (!backend || !apiKey) {
+  if (!backend || !apiKey || (process.env.NODE_ENV === 'production' && backendUrlProblem(backend))) {
     return json(503, 'Máy chủ giao diện chưa được cấu hình kết nối tới API.')
   }
 

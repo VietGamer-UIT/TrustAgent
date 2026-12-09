@@ -18,10 +18,12 @@ import threading
 import time
 from dataclasses import dataclass, field
 from enum import StrEnum
+from functools import cache
 from typing import Any
 
 from pydantic import BaseModel
 from z3 import And, Bool, BoolRef, BoolVal, Implies, Not, Real, Solver, sat, unsat
+from z3.z3util import get_vars
 
 from forensics.facts import FACT_MODELS, ScenarioType
 
@@ -198,3 +200,43 @@ def _decide(check: Check, variables: dict[str, Any], known: dict[str, Any], prov
         applied = prover.entails(trigger)
         return CheckResult(check, Outcome.SATISFIED if applied else Outcome.NOT_APPLICABLE, reads)
     return CheckResult(check, Outcome.UNDETERMINED, reads, tuple(n for n in reads if n not in known))
+
+
+@cache
+def trigger_facts(scenario: ScenarioType) -> frozenset[str]:
+    """The facts that decide whether a check of the scenario applies at all."""
+    rules = RULES[scenario]
+    with Z3_LOCK:
+        v = _Recorder(_variables(FACT_MODELS[scenario]))
+        for check in rules.checks:
+            check.trigger(v)
+    return frozenset(v.touched)
+
+
+def facts_in_play(evaluation: Evaluation) -> frozenset[str]:
+    """Facts that matter for this text: the triggers, and every fact a check that may apply reads."""
+    if evaluation.scenario == ScenarioType.UNKNOWN:
+        return frozenset()
+    in_play = {name for r in evaluation.results if r.outcome != Outcome.NOT_APPLICABLE for name in r.depends_on}
+    if not evaluation.results:  # contradictory or timed out: every fact may matter
+        in_play = set(FACT_MODELS[evaluation.scenario].model_fields)
+    in_play |= trigger_facts(evaluation.scenario)
+    # An axiom ties facts together (a percentage of the contract fixes the penalty amount), so a fact linked to
+    # one in play decides the verdict too.
+    links = _axiom_links(evaluation.scenario)
+    grown = True
+    while grown:
+        grown = False
+        for linked in links:
+            if linked & in_play and not linked <= in_play:
+                in_play |= linked
+                grown = True
+    return frozenset(in_play)
+
+
+@cache
+def _axiom_links(scenario: ScenarioType) -> tuple[frozenset[str], ...]:
+    """The facts each axiom of the scenario reads."""
+    with Z3_LOCK:
+        axioms = RULES[scenario].axioms(_variables(FACT_MODELS[scenario]))
+        return tuple(frozenset(str(var) for var in get_vars(axiom)) for axiom in axioms)

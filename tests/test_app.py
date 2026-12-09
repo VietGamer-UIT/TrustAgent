@@ -36,7 +36,10 @@ def test_audit_returns_schema_without_llm_key(client):
         "extraction_mode",
         "confidence",
         "duration_ms",
+        "facts_confirmed",
+        "scenarios",
     }
+    assert body["facts_confirmed"] is False and body["is_compliant"] is False
     assert body["extraction_mode"] == "keyword"
     assert body["scenario"] == "vn_bond"
 

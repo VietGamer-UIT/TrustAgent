@@ -1,5 +1,5 @@
 """HTTP hardening in one ASGI middleware: request ids, security headers, generic 500s,
-API-key auth per tenant, per-tenant rate limit and request body size limit.
+API-key auth per tenant, a limit on wrong keys per client address, per-tenant rate limit and request body size limit.
 
 Kept as a single middleware so the order of these checks is fixed and visible here.
 """
@@ -65,19 +65,44 @@ class RateLimiter:
     def __init__(self, per_minute: int) -> None:
         self.per_minute = per_minute
         self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._swept = float("-inf")
 
     def retry_after(self, tenant: str, now: float | None = None) -> int:
         """Record a hit; return 0 if allowed, else seconds until the oldest hit leaves the window."""
+        wait = self.blocked_for(tenant, now)
+        if not wait and self.per_minute > 0:
+            self._hits[tenant].append(time.monotonic() if now is None else now)
+        return wait
+
+    def blocked_for(self, key: str, now: float | None = None) -> int:
+        """Seconds until `key` may try again (0 = now), without recording a hit."""
         if self.per_minute <= 0:
             return 0
         now = time.monotonic() if now is None else now
-        hits = self._hits[tenant]
+        hits = self._hits.get(key)
+        if not hits:
+            return 0
         while hits and now - hits[0] >= 60:
             hits.popleft()
-        if len(hits) >= self.per_minute:
-            return max(1, int(60 - (now - hits[0])) + 1)
-        hits.append(now)
-        return 0
+        if not hits:
+            del self._hits[key]
+            return 0
+        return max(1, int(60 - (now - hits[0])) + 1) if len(hits) >= self.per_minute else 0
+
+    def record(self, key: str, now: float | None = None) -> None:
+        if self.per_minute <= 0:
+            return
+        now = time.monotonic() if now is None else now
+        if now - self._swept >= 60:
+            # Once a minute, forget keys with no hit in the last minute: memory stays bounded by the keys active
+            # in about the last two minutes, however many distinct addresses send a wrong key.
+            self._swept = now
+            for stale in [k for k, hits in self._hits.items() if not hits or now - hits[-1] >= 60]:
+                del self._hits[stale]
+        self._hits[key].append(now)
+
+    def __len__(self) -> int:
+        return len(self._hits)
 
 
 class SecurityMiddleware:
@@ -92,6 +117,8 @@ class SecurityMiddleware:
         max_body_bytes: int,
         body_limits: Mapping[str, int],
         rate_limit_per_minute: int,
+        failed_key_limit_per_minute: int = 10,
+        trusted_proxy_hops: int = 0,
     ) -> None:
         self.app = app
         self.api_keys = dict(api_keys)
@@ -101,6 +128,8 @@ class SecurityMiddleware:
         self.max_body_bytes = max_body_bytes
         self.body_limits = dict(body_limits)
         self.limiter = RateLimiter(rate_limit_per_minute)
+        self.failures = RateLimiter(failed_key_limit_per_minute)
+        self.proxy_hops = trusted_proxy_hops
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -136,8 +165,19 @@ class SecurityMiddleware:
         headers = Headers(scope=scope)
 
         if path not in self.public_paths:
+            client = self._client_address(scope, headers)
+            locked = self.failures.blocked_for(client)
+            if locked:
+                await _send_json(
+                    send,
+                    429,
+                    {"detail": "Quá nhiều lần gửi API key sai. Vui lòng thử lại sau."},
+                    [("Retry-After", str(locked))],
+                )
+                return
             tenant = self._tenant_for(headers.get(API_KEY_HEADER, ""))
             if tenant is None:
+                self.failures.record(client)
                 await _send_json(
                     send,
                     401,
@@ -172,6 +212,16 @@ class SecurityMiddleware:
             return message
 
         await self.app(scope, limited_receive, send)
+
+    def _client_address(self, scope: Scope, headers: Headers) -> str:
+        """The caller's address. Behind N trusted proxies it is the N-th X-Forwarded-For entry from the right: each
+        proxy appends the address it saw, so entries further left are whatever the client chose to send."""
+        if self.proxy_hops:
+            hops = [h.strip() for h in headers.get("x-forwarded-for", "").split(",") if h.strip()]
+            if len(hops) >= self.proxy_hops:
+                return hops[-self.proxy_hops]
+        client = scope.get("client")
+        return client[0] if client else "unknown"
 
     def _tenant_for(self, provided: str) -> str | None:
         if self.insecure:
