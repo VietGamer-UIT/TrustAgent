@@ -32,8 +32,8 @@ PY = sys.executable
 # the 50-case set was written (47/50; the 3 misses are untuned informal paraphrases). Raise it when accuracy improves.
 GOLDEN_MIN_ACCURACY = 0.94
 # Every gate of scripts/eval_golden.py (keyword mode), "set.number": floor. Floors below 1.0 are the values measured
-# when they were set; raise them when results improve, never lower them. (c) verdict_gold is 1.0: a miss there is a
-# fault in a rule, not in the reader.
+# when they were set; raise them when results improve. Lower one only for a deliberate change, with the reason next
+# to it (as for unusual.verdict_machine). (c) verdict_gold is 1.0: a miss there is a fault in a rule, not in the reader.
 EVAL_GATES = {
     "golden.verdict_machine": GOLDEN_MIN_ACCURACY,
     "golden.facts": 0.956,

@@ -11,7 +11,8 @@ Three numbers per set, with case counts:
 For the unusual set also:
   evidence: cases where every row the misleading phrase can mislead and the reader filled with a wrong value
             shows the phrase in its evidence, so the person confirming sees the words that matter. A row the reader
-            left empty is not a misreading: the UI puts it to the person as a question (counted separately). A case whose area the reader does not
+            left empty is not a misreading: it goes as unknown unless the person fills it in, which can only lead to
+            needs_review (counted separately). A case whose area the reader does not
             recognise is read with the area added, as a person does in the UI;
   corrected: cases where correcting those rows to their gold values gives the expected verdict.
 
@@ -124,7 +125,7 @@ def evaluate(cases: list[dict], pipeline: AuditPipeline, unusual: bool = False) 
                 for name in names:
                     row, want = rows[(scenario, name)], gold[scenario][name]
                     if row.value is None and want is not None:
-                        left_open += 1  # shown to the person as a question, not as a reading to trust
+                        left_open += 1  # sent as unknown unless the person fills it in, never a reading to trust
                     elif row.value != want:
                         misread += 1
                         if not any(phrase in e.text for e in row.evidence):
@@ -207,7 +208,7 @@ def main() -> int:
             print(
                 "  " + _line("evidence: misleading phrase shown on every row it can mislead", r["evidence_shown"]),
                 f"(cases with a row read wrong {r['cases_with_a_misread_row']}, rows read wrong "
-                f"{r['misleading_rows_misread']}, left open as a question "
+                f"{r['misleading_rows_misread']}, left empty (unknown) "
                 f"{r['misleading_rows_left_open']}; area added by hand in {r['area_added']})",
             )
             print("  " + _line("corrected: right verdict after correcting those rows", r["corrected_verdict"]))

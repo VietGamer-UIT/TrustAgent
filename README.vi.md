@@ -80,7 +80,7 @@ Tôi tự viết 50 ca thử trong `tests/fixtures/golden_cases.jsonl`, mỗi ca
 | (b) dữ kiện đọc khớp `gold_facts` | 302/316 (0,956) | 188/215 (0,874) |
 | (c) kết luận khi dữ kiện xác nhận là đúng (`gold_facts`) | 50/50 | 28/28 |
 
-(a) là kết quả nếu để máy tự kết luận, và bộ cách viết lạ cho thấy vì sao kiểm tra một bước không bao giờ trả tuân thủ. (c) kiểm chính các quy tắc: dữ kiện đúng thì mọi ca đều ra kết luận như mong đợi. Với bộ cách viết lạ, cả 28 ca đều hiện đoạn chữ gây hiểu sai ở mọi dòng nó có thể làm sai, và sửa các dòng đọc sai thì ra đúng kết luận (28/28). `scripts/verify.py` báo lỗi nếu bất kỳ con số nào giảm. Chế độ Gemini chưa được đo.
+(a) là kết quả nếu để máy tự kết luận, và bộ cách viết lạ cho thấy vì sao kiểm tra một bước không bao giờ trả tuân thủ. (c) kiểm chính các quy tắc: dữ kiện đúng thì mọi ca đều ra kết luận như mong đợi. Với bộ cách viết lạ, cả 28 ca đều hiện đoạn chữ gây hiểu sai ở mọi dòng nó làm máy đọc sai, và sửa các dòng đọc sai thì ra đúng kết luận (28/28). Dòng máy để trống không tính là đọc sai: dòng đó được gửi là chưa rõ trừ khi người dùng điền, nên chỉ có thể dẫn tới cần xem xét thêm, không dẫn tới tuân thủ hay vi phạm sai. `scripts/verify.py` báo lỗi nếu bất kỳ con số nào giảm. Chế độ Gemini chưa được đo.
 
 ## Giới hạn
 

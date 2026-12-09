@@ -107,7 +107,7 @@ The full API reference is [docs/API.md](docs/API.md), generated from the OpenAPI
 | (b) facts read the same as `gold_facts` | 302/316 (0.956) | 188/215 (0.874) |
 | (c) verdict when the confirmed facts are right (`gold_facts`) | 50/50 | 28/28 |
 
-(a) is what a one-step answer would get, and the unusual set shows why one-step answers are never `compliant`. (c) checks the rules themselves: with correct facts every case gets its expected verdict. For the unusual set the evaluation also checks the step in between: in all 28 cases, every row the misleading words can affect shows those words as its evidence, and correcting the misread rows gives the expected verdict (28/28). `scripts/verify.py` fails if any of these numbers drops.
+(a) is what a one-step answer would get, and the unusual set shows why one-step answers are never `compliant`. (c) checks the rules themselves: with correct facts every case gets its expected verdict. For the unusual set the evaluation also checks the step in between: in all 28 cases, every row the misleading words made the machine read wrongly shows those words as its evidence, and correcting the misread rows gives the expected verdict (28/28). A row the machine left empty is not counted as misread: it goes as unknown unless the person fills it in, which can lead to needs review but never to a wrong compliant or violation. `scripts/verify.py` fails if any of these numbers drops.
 
 In the default keyword mode, 47 of 50 are correct on (a) (0.94), and CI fails if that drops below 0.94. Per area:
 
@@ -121,7 +121,7 @@ In the default keyword mode, 47 of 50 are correct on (a) (0.94), and CI fails if
 | Contract penalties | 7/8 |
 | Out of scope | 4/4 |
 
-The three misses are informal paraphrases that the keyword parser does not recognise, so they come back out of scope. The Gemini mode has not been measured.
+The three misses are informal paraphrases that the keyword parser does not recognise: two come back out of scope, and one (para-02) is read as tax management but left at needs review. The Gemini mode has not been measured.
 
 ## Limitations
 
