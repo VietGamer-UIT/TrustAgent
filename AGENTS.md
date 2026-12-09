@@ -19,7 +19,7 @@ TrustAgent đối chiếu mô tả nghiệp vụ tiếng Việt của doanh nghi
 python -m venv .venv; .venv\Scripts\python -m pip install -r requirements.txt -r requirements-dev.txt
 .venv\Scripts\python -m pytest                      # toàn bộ test
 .venv\Scripts\python scripts/verify.py              # mọi gate; --fast bỏ smoke, docker, frontend
-.venv\Scripts\python scripts/eval_golden.py         # 50 ca vàng, chế độ keyword
+.venv\Scripts\python scripts/eval_golden.py         # ca vàng + bộ cách viết lạ: (a) kết luận trên dữ kiện máy đọc, (b) dữ kiện so với gold_facts, (c) kết luận trên gold_facts; ngưỡng ở EVAL_GATES trong verify.py
 .venv\Scripts\python scripts/gen_api_docs.py        # sinh lại docs/API.md sau khi đổi API
 .venv\Scripts\python scripts/smoke_prod.py <URL công khai của API> --commit <sha>   # smoke bản deploy
 ```

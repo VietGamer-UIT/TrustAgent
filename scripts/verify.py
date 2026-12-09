@@ -27,9 +27,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PY = sys.executable
 
-# Keyword-mode golden accuracy may not drop below this: the value measured when the 50-case set was
-# written (47/50; the 3 misses are untuned informal paraphrases). Raise it when accuracy improves.
+# Keyword-mode golden accuracy, (a) the verdict on machine facts, may not drop below this: the value measured when
+# the 50-case set was written (47/50; the 3 misses are untuned informal paraphrases). Raise it when accuracy improves.
 GOLDEN_MIN_ACCURACY = 0.94
+# Every gate of scripts/eval_golden.py (keyword mode), "set.number": floor. Floors below 1.0 are the values measured
+# when they were set; raise them when results improve, never lower them. (c) verdict_gold is 1.0: a miss there is a
+# fault in a rule, not in the reader.
+EVAL_GATES = {
+    "golden.verdict_machine": GOLDEN_MIN_ACCURACY,
+    "golden.facts": 0.924,
+    "golden.verdict_gold": 1.0,
+    "unusual.verdict_machine": 0.208,
+    "unusual.facts": 0.826,
+    "unusual.verdict_gold": 1.0,
+    "unusual.evidence_shown": 1.0,
+    "unusual.corrected_verdict": 1.0,
+}
 
 SECRET_PATTERNS = {
     "Google API key": re.compile(r"AIza[0-9A-Za-z_\-]{35}"),
@@ -69,8 +82,19 @@ def step_pytest() -> None:
 
 def step_golden() -> None:
     script = ROOT / "scripts" / "eval_golden.py"
-    code = run([PY, str(script), "--mode", "keyword", "--min", str(GOLDEN_MIN_ACCURACY)])
-    record("golden eval", "PASS" if code == 0 else "FAIL")
+    run([PY, str(script), "--mode", "keyword"])  # the readable report, misses included
+    out = subprocess.run([PY, str(script), "--mode", "keyword", "--json"], cwd=ROOT, capture_output=True, timeout=900)
+    try:
+        report = json.loads(out.stdout)
+        below = [
+            f"{gate} {rate:.3f} < {floor:.3f}"
+            for gate, floor in EVAL_GATES.items()
+            if (rate := report[gate.split(".")[0]][gate.split(".")[1]]["rate"]) < floor
+        ]
+    except (ValueError, KeyError) as exc:
+        record("golden eval", "FAIL", f"no report ({type(exc).__name__})")
+        return
+    record("golden eval", "FAIL" if below else "PASS", "; ".join(below))
 
 
 def _free_port() -> int:
