@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from api.deps import get_extractions, get_pipeline, get_repo, run_blocking
 from api.schemas import ExtractRequest, ExtractResponse, ScenarioFacts, VerifiedResult, VerifyFactsRequest
 from forensics.database.repository import AuditRepository, Claim, ExtractionRepository
+from forensics.facts import ScenarioType
 from forensics.factsheet import ConfirmationError, as_record, changes, confirm, summary
 from forensics.pipeline import AuditPipeline
 from forensics.privacy import redact_pii
@@ -29,7 +30,8 @@ async def extract(
     extractions: Annotated[ExtractionRepository, Depends(get_extractions)],
 ) -> ExtractResponse:
     clean = redact_pii(body.description)
-    extraction = await run_blocking(request, pipeline.extract, clean)
+    named = [ScenarioType(s) for s in body.scenarios]
+    extraction = await run_blocking(request, pipeline.extract, clean, named)
     stored = as_record(extraction.readings)
     ttl = timedelta(minutes=request.app.state.settings.extraction_ttl_minutes)
     row = await extractions.save(text=clean, extraction_mode=extraction.extraction_mode, readings=stored, ttl=ttl)

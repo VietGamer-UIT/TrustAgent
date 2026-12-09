@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -25,7 +26,7 @@ from forensics.facts import ScenarioType, fact_question
 from forensics.factsheet import ScenarioReading, read_scenario
 from forensics.report import NEEDS_CONFIRMATION, Section, explain
 from forensics.rules.engine import Evaluation, Outcome, Status, evaluate
-from forensics.semantic.parser import ParseOutcome, SemanticParser
+from forensics.semantic.parser import ParseOutcome, SemanticParser, parse_named
 
 logger = logging.getLogger(__name__)
 
@@ -93,9 +94,12 @@ class AuditPipeline:
         known = facts.model_dump(exclude_none=True) if facts is not None else {}
         return Section(evaluation, known, unconfirmed)
 
-    def extract(self, text: str) -> Extraction:
-        """The fact sheet for every scenario the text names (none when it is out of scope)."""
-        parsed = tuple(self._parser.parse(text))
+    def extract(self, text: str, named: Iterable[ScenarioType] = ()) -> Extraction:
+        """The fact sheet for every scenario the text names, plus those the person named (the machine's list of
+        scenarios is a proposal too). None when the text is out of scope and the person named none."""
+        parsed = [p for p in self._parser.parse(text) if p.scenario != ScenarioType.UNKNOWN or not named]
+        found = {p.scenario for p in parsed}
+        parsed = tuple(parsed + [parse_named(text, s) for s in dict.fromkeys(named) if s not in found])
         deadline = time.monotonic() + self._timeout_ms / 1000
         readings = tuple(
             read_scenario(p, text, evaluate(p.scenario, p.facts, _left_ms(deadline)))

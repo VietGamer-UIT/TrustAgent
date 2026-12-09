@@ -339,8 +339,10 @@ Span = tuple[int, int]
 T = TypeVar("T")
 _PENDING: ContextVar[list[Span] | None] = ContextVar("_PENDING", default=None)
 _SHEET: ContextVar[dict[str, list[Span]] | None] = ContextVar("_SHEET", default=None)
-_EVIDENCE_BREAK = re.compile(r"[.;!?\n,]|\b(?:nhưng|tuy nhiên|song)\b")
 _SENTENCE_END = re.compile(r"[.;!?\n]")
+# Clause ends for evidence: punctuation only, not "nhưng" (what follows it in the clause often turns the reading
+# around: "nộp đúng hạn nhưng bị ngân hàng từ chối"). A dot or comma inside a number ("2.000", "2,5%") is not one.
+_EVIDENCE_CLAUSE_END = re.compile(r"[;:!?\n]|[.,](?!\d)")
 
 
 def _note(text: str, start: int, end: int) -> None:
@@ -382,13 +384,27 @@ def _search(pattern: str | re.Pattern[str], text: str) -> re.Match[str] | None:
 
 
 def _note_clause(text: str, start: int, end: int, reading: str) -> None:
-    """Record the clause around a keyword; for a negated or unsure reading, up to the end of the sentence,
-    where the word that changed the reading may sit ("có mã hóa, nhưng từ tháng 5 đã tắt")."""
-    lo = start - len(_CLAUSE_BREAK.split(text[max(0, start - 90) : start])[-1])
-    stop = _SENTENCE_END if reading in (NEGATED, UNSURE) else _EVIDENCE_BREAK
-    tail = text[end : end + 160]
-    cut = stop.search(tail)
-    _note(text, lo, end + (cut.start() if cut else len(tail)))
+    """Record a keyword; for a negated or unsure reading, up to the end of the sentence, where the word that
+    changed the reading may sit ("có mã hóa, nhưng từ tháng 5 đã tắt"). _clause_of widens it to its clause."""
+    if reading in (NEGATED, UNSURE):
+        tail = text[end : end + 160]
+        cut = _SENTENCE_END.search(tail)
+        end += cut.start() if cut else len(tail)
+    _note(text, start, end)
+
+
+def _clause_of(text: str, span: Span) -> Span:
+    """The span widened to the clause around it: the person checking a fact sees the words that qualify it
+    ("dự kiến nộp thuế đúng hạn", "phạt 60 triệu nhưng bên B chưa đồng ý"), not just the keyword or number."""
+    start, end = span
+    before = [m.end() for m in _EVIDENCE_CLAUSE_END.finditer(text, 0, start)]
+    after = _EVIDENCE_CLAUSE_END.search(text, end)
+    lo, hi = (before[-1] if before else 0), (after.start() if after else len(text))
+    while lo < start and text[lo].isspace():
+        lo += 1
+    while hi > end and text[hi - 1].isspace():
+        hi -= 1
+    return lo, hi
 
 
 def _reading(text: str, start: int, end: int, requirement: bool = True, span: int = 6) -> str:
@@ -1052,7 +1068,10 @@ def extract_with_evidence(scenario: ScenarioType, lowered: str) -> tuple[BaseMod
     finally:
         _SHEET.reset(sheet_token)
         _PENDING.reset(pending_token)
-    return facts, {name: tuple(sorted(set(sheet.get(name, ())))) for name in type(facts).model_fields}
+    return facts, {
+        name: tuple(sorted({_clause_of(lowered, span) for span in sheet.get(name, ())}))
+        for name in type(facts).model_fields
+    }
 
 
 def lower_keeping_offsets(text: str) -> str:
@@ -1117,7 +1136,7 @@ def _llm_prompt(text: str) -> str:
 
 def _split_answer(facts: dict, text: str) -> tuple[dict, dict[str, Span | None]]:
     """Values and quote spans from {"field": {"value": v, "quote": q}}; a bare value has no quote. A quote that is
-    not in the text verbatim is no evidence."""
+    not in the text verbatim, or shorter than two words (".", "có"), is no evidence."""
     values: dict = {}
     quotes: dict[str, Span | None] = {}
     for name, item in facts.items():
@@ -1125,7 +1144,7 @@ def _split_answer(facts: dict, text: str) -> tuple[dict, dict[str, Span | None]]
             values[name], quote = item["value"], item.get("quote")
         else:
             values[name], quote = item, None
-        at = text.find(quote) if isinstance(quote, str) and quote.strip() else -1
+        at = text.find(quote) if isinstance(quote, str) and len(quote.split()) >= 2 else -1
         quotes[name] = (at, at + len(quote)) if at >= 0 else None
     return values, quotes
 
@@ -1186,6 +1205,12 @@ def _merge(keyword: BaseModel, proposal: BaseModel | None) -> BaseModel:
         elif merged[name] != offered:
             merged[name] = None
     return type(keyword).model_validate(merged)
+
+
+def parse_named(text: str, scenario: ScenarioType) -> ParseOutcome:
+    """The keyword reading of a scenario the person named, whether or not the text's keywords point to it."""
+    facts, evidence = extract_with_evidence(scenario, lower_keeping_offsets(text))
+    return ParseOutcome(scenario, facts, "keyword", evidence=evidence)
 
 
 def parse_keyword(text: str) -> list[ParseOutcome]:

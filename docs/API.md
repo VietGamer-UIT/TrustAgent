@@ -167,6 +167,7 @@ Tra Cuu Luat.
 ### ExtractRequest
 
 - `description` (string, 5-2000 characters): Mô tả hành vi/giao dịch doanh nghiệp bằng tiếng Việt
+- `scenarios` (list["vn_data_protection" | "vn_data_law" | "vn_bond" | "vn_tax_mgmt" | "vn_tax_register" | "vn_contract_penalty"], optional): Lĩnh vực người dùng chọn thêm (ví dụ khi máy không nhận ra lĩnh vực của mô tả); máy đọc dữ kiện của các lĩnh vực này từ chính mô tả
 
 ### ExtractResponse
 
