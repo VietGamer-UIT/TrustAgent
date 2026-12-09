@@ -172,7 +172,7 @@ function Record({ record: r }: { record: AuditRecord }) {
               {r.changed_facts.map((c, i) => (
                 <span key={`${c.scenario}.${c.fact}`}>
                   {i > 0 && '; '}
-                  {c.label} (máy đọc {formatValue(c.machine_value, c.label)}, xác nhận{' '}
+                  {c.label} (máy đọc {formatValue(c.machine_value, c.label)}, đã sửa thành{' '}
                   {formatValue(c.confirmed_value, c.label)})
                 </span>
               ))}

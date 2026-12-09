@@ -79,7 +79,7 @@ export function ChangedRows({ changed }: { changed: ChangedFact[] }) {
                 <span className="text-ink-soft">
                   Máy đọc: <s>{formatValue(c.machine_value, c.label)}</s>
                 </span>
-                <span className="font-semibold text-pen">Đã xác nhận: {formatValue(c.confirmed_value, c.label)}</span>
+                <span className="font-semibold text-pen">Đã sửa: {formatValue(c.confirmed_value, c.label)}</span>
               </p>
             </li>
           ))}

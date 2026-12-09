@@ -79,7 +79,7 @@ await check('the misread row corrected gives a violation that names the change',
   await verdictButton().click()
   const text = await verdictText()
   expect(text.includes('Vi phạm'), 'no violation')
-  expect(text.includes('Đã xác nhận: Không'), 'the corrected row is not listed')
+  expect(text.includes('Đã sửa: Không'), 'the corrected row is not listed')
   expect(text.includes('Dữ kiện kết luận dựa vào'), 'the confirmed facts are not listed')
 })
 

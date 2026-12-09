@@ -108,7 +108,7 @@ function FactLine({
     <li
       className={cn(
         'grid gap-3 border-t border-rule px-4 py-4 first:border-t-0 md:grid-cols-[minmax(0,1fr)_auto] md:gap-6',
-        pending && 'border-l-4 border-l-caution bg-caution-wash/50',
+        pending && (row.needs_answer || asked ? 'border-l-4 border-l-caution bg-caution-wash/50' : 'border-l-4 border-l-rule-strong'),
         active && 'bg-marker/40',
       )}
       onMouseEnter={activate}
@@ -125,7 +125,7 @@ function FactLine({
             <span className="font-semibold text-caution">{row.needs_answer || asked ? 'Cần trả lời' : 'Cần xác nhận'}</span>
           )}
           <span>{FACT_STATUS_LABELS[row.status]}</span>
-          {row.source === 'llm' && <span>Mô hình ngôn ngữ đề xuất</span>}
+          <span>Nguồn: {row.source === 'llm' ? 'mô hình ngôn ngữ' : 'bộ đọc từ khóa'}</span>
         </p>
         {row.evidence.length > 0 && (
           <blockquote className="mt-2 border-l-2 border-rule-strong pl-3 font-serif text-sm text-ink">
@@ -144,7 +144,7 @@ function FactLine({
         )}
         {!pending && !answer.decided && row.used_by_rules && row.value === null && (
           <p className="mt-2 text-xs text-ink-soft">
-            Máy không đọc được. Kết luận không phụ thuộc dòng này nên dòng được gửi là “Chưa rõ”, trừ khi bạn trả lời.
+            Máy không đọc được. Kết luận không phụ thuộc dòng này, nên để “Chưa rõ” nếu bạn không nhập.
           </p>
         )}
         {changed && (
@@ -254,8 +254,10 @@ function NumberEntry({
               : guess
                 ? 'border-2 border-dashed border-ink'
                 : byPerson
-                  ? 'border border-pen'
-                  : 'border border-rule-strong',
+                  ? 'border-2 border-pen'
+                  : answer.decided
+                    ? 'border-2 border-ink'
+                    : 'border border-rule-strong',
           )}
         >
           <input
@@ -277,7 +279,11 @@ function NumberEntry({
               else onChange({ value: parsed, decided: true })
             }}
             onBlur={() => !invalid && setDraft(null)}
-            className={cn('w-full min-w-0 bg-transparent px-3 text-sm outline-none', byPerson && 'font-semibold text-pen')}
+            className={cn(
+              'w-full min-w-0 bg-transparent px-3 text-sm outline-none',
+              answer.decided && 'font-semibold',
+              byPerson && 'text-pen',
+            )}
           />
           {unit && (
             <span id={`${id}-unit`} className="pr-3 text-xs text-ink-soft">

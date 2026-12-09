@@ -242,8 +242,9 @@ export default function CheckPage() {
           </h2>
           <p className="mt-1 max-w-prose text-sm text-ink-soft">
             Mỗi dòng là một dữ kiện các quy tắc cần, kèm đoạn chữ máy dựa vào. Ô viền đứt là giá trị máy đề xuất: bấm vào
-            để giữ, hoặc chọn giá trị khác. Mọi dòng phải được xác nhận trước khi xem kết luận. Trỏ hoặc chuyển tới một
-            dòng để thấy đoạn chữ tương ứng trong mô tả.
+            để giữ, hoặc chọn giá trị khác. Nền đen là giá trị mô tả nêu rõ mà bạn giữ; nền xanh là giá trị bạn chọn khác
+            hoặc trả lời cho điều mô tả không nêu. Mọi dòng phải được xác nhận trước khi xem kết luận. Trỏ hoặc chuyển tới
+            một dòng để thấy đoạn chữ tương ứng trong mô tả.
           </p>
           <div className="mt-5 grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
             <div className="lg:sticky lg:top-6 lg:self-start">
@@ -309,6 +310,12 @@ export default function CheckPage() {
       {phase === 'verdict' && verdict && sheet && (
         <section className="mt-6 max-w-4xl space-y-6" aria-label="Bước 3: kết luận">
           <StatusBlock status={verdict.status} scenario={verdict.status === 'out_of_scope' ? undefined : verdict.scenario} />
+          {sent.some((f) => f.assumed && !f.changed) && (
+            <p className="text-sm text-ink">
+              {sent.filter((f) => f.assumed && !f.changed).length} dữ kiện mô tả không nêu, do người dùng trả lời; xem danh
+              sách dữ kiện bên dưới.
+            </p>
+          )}
           <ViolationList violations={verdict.violations} />
           <OpenQuestions missing={verdict.missing_facts} />
           <ChangedRows changed={verdict.changed_facts} />
