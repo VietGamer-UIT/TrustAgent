@@ -34,11 +34,17 @@ _UPPER = "".join(c for c in map(chr, range(0x41, 0x1F00)) if c.isupper() and c.i
 _LOWER = "".join(c for c in map(chr, range(0x61, 0x1F00)) if c.islower() and c.isalpha())
 # A name word is capitalised or all caps ("Nguyễn VĂN AN", "chị HOA"). A role acronym right after the label is not
 # a name and stays, and the name after it goes ("khách hàng VIP Nguyễn Văn B" -> "khách hàng VIP [NAME]").
-_WORD = rf"[{_UPPER}](?:[{_LOWER}]*|[{_UPPER}]*)"
+# Function words are never part of a name: written in caps they are emphasis, and hiding them would drop a negation
+# ("khách hàng CHƯA được mã hóa" must keep CHƯA, or the text reads as encrypted).
+_FUNCTION = (
+    "không|chưa|chẳng|đã|đang|sẽ|có|được|bị|đều|vẫn|cũng|phải|cần|là|và|hoặc|hay|nhưng|thì|mà|của|cho|với|tại|ở|"
+    "từ|đến|theo|về|này|đó|rất|chỉ|luôn|xóa|hủy|gỡ|tắt|ngừng"
+)
+_WORD = rf"(?!(?i:{_FUNCTION})\b)[{_UPPER}](?:[{_LOWER}]*|[{_UPPER}]*)"
 _ROLE = r"(?:VIP|IT|HR|KH|NV|CEO|CFO|CTO|COO|KTT|GĐ|PGĐ)"
 _NAME = rf"{_WORD}(?:[ \t]+{_WORD}){{0,3}}"
 _NAME_LABEL = re.compile(
-    rf"\b((?:[Bb]à|[Ôô]ng|[Aa]nh|[Cc]hị|[Kk]hách hàng|[Hh]ọ(?: và)? tên)(?:[ \t]*:[ \t]*|[ \t]+)(?:{_ROLE}[ \t]+)?)"
+    rf"\b((?i:bà|ông|anh|chị|khách hàng|họ(?: và)? tên)(?:[ \t]*:[ \t]*|[ \t]+)(?:{_ROLE}[ \t]+)?)"
     rf"(?!(?i:{COUNTRIES}|việt nam|quốc|rịa)\b)(?!{_ROLE}\b)({_NAME})\b"
 )
 

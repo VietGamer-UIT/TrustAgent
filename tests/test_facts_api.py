@@ -506,3 +506,30 @@ def test_a_whole_number_for_a_decimal_fact_is_the_same_value(client):
     r = verify(client, sheet, sent)
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "compliant" and r.json()["changed_facts"] == []
+
+
+@pytest.mark.parametrize(
+    "text,kept",
+    [
+        ("Vân tay của khách hàng CHƯA được mã hóa.", "CHƯA được mã hóa"),
+        ("Dữ liệu của khách hàng KHÔNG chuyển ra nước ngoài.", "KHÔNG chuyển"),
+        ("Hồ sơ của khách hàng ĐÃ BỊ XÓA mã hóa.", "ĐÃ BỊ XÓA"),
+        ("Anh Có trách nhiệm lưu hồ sơ.", "Có trách nhiệm"),
+    ],
+)
+def test_words_written_in_caps_for_emphasis_are_not_names(text, kept):
+    assert kept in redact_pii(text)
+
+
+def test_a_caps_negation_after_a_label_still_decides_the_verdict(client):
+    sheet = extract(
+        client,
+        "Hệ thống chấm công lưu vân tay của khách hàng CHƯA được mã hóa, đã phân quyền truy cập, không chuyển ra "
+        "nước ngoài.",
+    )
+    assert fact(sheet, "has_security_measures")["value"] is not True
+
+
+@pytest.mark.parametrize("text,gone", [("ÔNG Nguyễn Văn An gọi tới.", "Nguyễn"), ("BÀ TRẦN THỊ HOA ký.", "TRẦN")])
+def test_an_upper_case_label_still_hides_the_name(text, gone):
+    assert gone not in redact_pii(text)
