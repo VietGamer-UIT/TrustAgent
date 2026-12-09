@@ -75,7 +75,7 @@ def _ratio(hit: int, total: int) -> dict:
 
 def evaluate(cases: list[dict], pipeline: AuditPipeline, unusual: bool = False) -> dict:
     verdict_machine = verdict_gold = fact_hits = fact_total = stated_hits = stated_total = filled = 0
-    shown = corrected = area_added = left_open = misread = 0
+    shown = corrected = area_added = left_open = misread = misread_cases = 0
     misses: list[dict] = []
     for case in cases:
         gold = _gold(case)
@@ -117,7 +117,7 @@ def evaluate(cases: list[dict], pipeline: AuditPipeline, unusual: bool = False) 
 
         if unusual:
             rows = {(r.scenario, f.name): f for r in extraction.readings for f in r.facts}
-            phrase, hidden = case["misleading_phrase"], []
+            phrase, hidden, misread_before = case["misleading_phrase"], [], misread
             fixed = {s: dict(v) for s, v in machine.items()}
             for scenario_name, names in case["misleading_facts"].items():
                 scenario = ScenarioType(scenario_name)
@@ -131,6 +131,7 @@ def evaluate(cases: list[dict], pipeline: AuditPipeline, unusual: bool = False) 
                             hidden.append(name)
                     fixed[scenario][name] = want
             shown += not hidden
+            misread_cases += misread > misread_before
             fixed_outcome = _decide(pipeline, fixed, extraction.extraction_mode)
             corrected += _matches(case, fixed_outcome)
             if hidden:
@@ -156,6 +157,7 @@ def evaluate(cases: list[dict], pipeline: AuditPipeline, unusual: bool = False) 
             "corrected_verdict": _ratio(corrected, n),
             "area_added": area_added,
             "misleading_rows_misread": misread,
+            "cases_with_a_misread_row": misread_cases,
             "misleading_rows_left_open": left_open,
         }
     return report
@@ -204,7 +206,8 @@ def main() -> int:
         if name == "unusual":
             print(
                 "  " + _line("evidence: misleading phrase shown on every row it can mislead", r["evidence_shown"]),
-                f"(rows read wrong {r['misleading_rows_misread']}, left open as a question "
+                f"(cases with a row read wrong {r['cases_with_a_misread_row']}, rows read wrong "
+                f"{r['misleading_rows_misread']}, left open as a question "
                 f"{r['misleading_rows_left_open']}; area added by hand in {r['area_added']})",
             )
             print("  " + _line("corrected: right verdict after correcting those rows", r["corrected_verdict"]))

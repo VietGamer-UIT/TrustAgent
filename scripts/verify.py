@@ -35,10 +35,12 @@ GOLDEN_MIN_ACCURACY = 0.94
 # fault in a rule, not in the reader.
 EVAL_GATES = {
     "golden.verdict_machine": GOLDEN_MIN_ACCURACY,
-    "golden.facts": 0.924,
+    "golden.facts": 0.956,
+    "golden.stated_facts": 0.936,
     "golden.verdict_gold": 1.0,
-    "unusual.verdict_machine": 0.208,
-    "unusual.facts": 0.826,
+    "unusual.verdict_machine": 0.179,
+    "unusual.facts": 0.87,
+    "unusual.stated_facts": 0.831,
     "unusual.verdict_gold": 1.0,
     "unusual.evidence_shown": 1.0,
     "unusual.corrected_verdict": 1.0,

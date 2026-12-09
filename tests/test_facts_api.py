@@ -410,3 +410,34 @@ def test_the_ui_knows_every_status_the_api_can_return():
     ui = (REPO_ROOT / "Frontend" / "lib" / "api.ts").read_text(encoding="utf-8")
     line = next(x for x in ui.splitlines() if x.startswith("export type AuditStatus"))
     assert {s for s in get_args(AnyStatus) if f"'{s}'" not in line} == set()
+
+
+# ── Step B review round 2 / step C review ─────────────────────────────────
+
+
+def test_a_fact_left_out_is_unknown_even_when_a_changed_trigger_brings_its_rule_into_play(client):
+    text = "Doanh nghiệp chuyển dữ liệu quan trọng ra nước ngoài, đã đánh giá tác động; kết quả đánh giá đạt đã bị thu hồi."
+    sheet = extract(client, text)
+    assert fact(sheet, "core_result_passed")["used_by_rules"] is False
+    sent = {
+        s["scenario"]: {f["name"]: f["value"] for f in s["facts"] if f["used_by_rules"]} for s in sheet["scenarios"]
+    }
+    sent["vn_data_law"]["is_core_data"] = True
+    body = verify(client, sheet, sent).json()
+    assert body["status"] != "compliant"
+    assert "core_result_passed" in {m["fact"] for m in body["missing_facts"]}
+    assert [c["fact"] for c in body["changed_facts"]] == ["is_core_data"]
+    record = client.get(f"/api/v1/forensics/audit/{body['audit_id']}", headers=ACME).json()
+    assert record["confirmed_facts"]["vn_data_law"]["core_result_passed"] is None
+
+
+def test_a_qualifier_in_the_next_sentence_is_in_the_evidence(client):
+    text = "Hệ thống lưu vân tay nhân viên, có mã hóa, có phân quyền truy cập. Cả hai biện pháp này đều đã bị gỡ bỏ."
+    sheet = extract(client, text)
+    for name in ("has_security_measures", "has_access_control"):
+        assert any("đều đã bị gỡ bỏ" in e["text"] for e in fact(sheet, name)["evidence"]), name
+
+
+@pytest.mark.parametrize("text", ["Danh sách khách hàng VIP được mã hóa.", "anh IT phụ trách phân quyền truy cập"])
+def test_one_all_caps_word_after_a_label_is_an_acronym(text):
+    assert redact_pii(text) == text
