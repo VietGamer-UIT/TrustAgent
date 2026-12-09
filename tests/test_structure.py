@@ -170,7 +170,7 @@ def test_frontend_env_example_lists_every_server_variable():
     for p in tracked_files():
         if p.startswith("Frontend/") and p.endswith((".ts", ".tsx", ".js")):
             used.update(re.findall(r"process\.env\.([A-Z][A-Z0-9_]*)", (ROOT / p).read_text(encoding="utf-8")))
-    used -= {"NODE_ENV"}
+    used -= {"NODE_ENV", "NEXT_RUNTIME"}  # set by Node and Next.js, not by the operator
     assert not {v for v in used if v.startswith("NEXT_PUBLIC_")}, "the browser bundle must not read env vars"
     assert used - _example_vars(ROOT / "Frontend" / ".env.local.example") == set()
 
