@@ -1065,14 +1065,18 @@ def extract_with_evidence(scenario: ScenarioType, lowered: str) -> tuple[BaseMod
 
 # Where a clause splits into parts that may say different things: before a conjunction, which stays with its part.
 _EVIDENCE_JOINT = re.compile(r"\s+(?=(?:và|nhưng|song|còn|mà|rồi|tuy nhiên)\s)")
+# A sentence that opens with a contrast or points back ("tính năng đó") qualifies facts read before it.
+_OPENS_WITH_CONTRAST = re.compile(r"(?:tuy vậy|tuy nhiên|tuy thế|dù vậy|mặc dù vậy|thế nhưng|nhưng|song)\b")
+_POINTS_BACK = re.compile(r"\b(?:đó|này|ấy)\b")
 
 
 def _attach_unread_clauses(text: str, read: dict[str, list[Span]], spans: dict[str, set[Span]]) -> None:
     """A part of a clause no fact was read from may qualify facts read near it ("có phân quyền và mã hóa, nhưng từ
     tháng 5 đã tắt cả hai và không chuyển ...", "... đã kiểm toán. Báo cáo đó bị thu hồi.", "Dù đã bị gỡ bỏ, mã hóa
     ..."), so the person confirming must see it. It joins the evidence of the facts read earlier in its sentence;
-    failing that, of those read in the sentence just before; failing that, later in its sentence, then in the next
-    sentence. Only facts read directly count, so a run of unrelated sentences does not pile up in the evidence."""
+    failing that, of those read in the sentence just before (or, for a sentence that opens with a contrast or points
+    back with "đó/này/ấy", the nearest earlier sentence with facts); failing that, later in its sentence, then in the
+    next sentence. Only facts read directly count, so a run of unrelated sentences does not pile up in the evidence."""
     sentences = []  # per sentence: [(part, facts read in it)]
     for sentence in _pieces(text, _SENTENCE_BREAK, 0, len(text)):
         parts = [
@@ -1085,15 +1089,24 @@ def _attach_unread_clauses(text: str, read: dict[str, list[Span]], spans: dict[s
         )
     facts_of = [set().union(*(here for _, here in parts)) for parts in sentences]
     for i, parts in enumerate(sentences):
+        previous = facts_of[i - 1] if i else set()
+        if not previous and parts and _refers_back(text, parts[0][0][0], parts[-1][0][1]):
+            # "... có mã hóa. Máy chủ ở Hà Nội. Tuy vậy, tính năng đó đã bị gỡ bỏ.": the nearest earlier facts.
+            previous = next((facts_of[k] for k in range(i - 1, -1, -1) if facts_of[k]), set())
         for j, (part, here) in enumerate(parts):
             if here:
                 continue
             earlier = set().union(*(h for _, h in parts[:j]))
             later = set().union(*(h for _, h in parts[j + 1 :]))
-            previous = facts_of[i - 1] if i else set()
             following = facts_of[i + 1] if i + 1 < len(sentences) else set()
             for name in earlier or previous or later or following:
                 spans[name].add(part)
+    for name, found in spans.items():  # a part already inside a span the row shows adds nothing
+        spans[name] = {a for a in found if not any(b != a and b[0] <= a[0] and a[1] <= b[1] for b in found)}
+
+
+def _refers_back(text: str, lo: int, hi: int) -> bool:
+    return bool(_OPENS_WITH_CONTRAST.match(text, lo, hi) or _POINTS_BACK.search(text, lo, hi))
 
 
 def _pieces(text: str, breaks: re.Pattern[str], lo: int, hi: int) -> list[Span]:

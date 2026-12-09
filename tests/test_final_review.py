@@ -251,6 +251,12 @@ WITH_OTHER_FACT = [
         ("has_security_measures", "has_access_control"),
         "đã ngừng",
     ),
+    (
+        "Hệ thống lưu vân tay 500 nhân viên, có mã hóa và phân quyền truy cập. Máy chủ đặt tại Hà Nội. Tuy vậy, từ "
+        "tháng trước tính năng đó đã bị gỡ bỏ.",
+        ("has_security_measures",),
+        "đã bị gỡ bỏ",
+    ),
 ]
 
 
@@ -265,3 +271,18 @@ def test_unrelated_sentences_do_not_pile_into_the_evidence(pipeline):
     text = " ".join(["Hệ thống lưu vân tay nhân viên có mã hóa."] + ["Văn phòng ở Hà Nội."] * 40)
     rows = {f.name: f for r in pipeline.extract(text).readings for f in r.facts}
     assert len(rows["has_security_measures"].evidence) <= 2
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Hệ thống lưu vân tay nhân viên, có thành lập và hoạt động bộ phận bảo mật, có mã hóa và đã phân quyền.",
+        "Công ty chuyển dữ liệu cá nhân của 20.000 khách hàng sang Nhật Bản và lập hồ sơ gửi Bộ Công an.",
+    ],
+)
+def test_a_row_never_shows_the_same_words_twice(pipeline, text):
+    for reading in pipeline.extract(redact_pii(text)).readings:
+        for f in reading.facts:
+            spans = [(e.start, e.end) for e in f.evidence]
+            inside = [a for a in spans for b in spans if a != b and b[0] <= a[0] and a[1] <= b[1]]
+            assert not inside, (f.name, [e.text for e in f.evidence])
