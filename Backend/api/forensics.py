@@ -1,28 +1,17 @@
-"""Forensics endpoints: verify a description and read the audit log."""
+"""Audit log endpoints: read the saved checks."""
 
 from __future__ import annotations
 
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from api.deps import get_pipeline, get_repo, one_step
-from api.schemas import AnyStatus, AuditListResponse, AuditRecord, AuditResult, VerifyRequest
+from api.deps import get_repo
+from api.schemas import AnyStatus, AuditListResponse, AuditRecord
 from forensics.database.repository import AuditRepository
-from forensics.pipeline import AuditPipeline
 
 router = APIRouter(prefix="/api/v1/forensics", tags=["forensics"])
-
-
-@router.post("/verify", response_model=AuditResult, summary="Kiểm chứng và lưu audit log")
-async def verify(
-    body: VerifyRequest,
-    request: Request,
-    pipeline: Annotated[AuditPipeline, Depends(get_pipeline)],
-    repo: Annotated[AuditRepository, Depends(get_repo)],
-) -> AuditResult:
-    return await one_step(request, body.user_input, pipeline, repo)
 
 
 @router.get("/audit/{audit_id}", response_model=AuditRecord, summary="Xem một bản ghi audit")

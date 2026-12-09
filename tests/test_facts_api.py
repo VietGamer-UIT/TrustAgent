@@ -458,6 +458,11 @@ def test_every_violation_carries_the_verbatim_legal_text(client):
     assert record["violations"] == body["violations"]
 
 
+def test_the_old_one_step_ui_route_is_gone(client):
+    r = client.post("/api/v1/forensics/verify", json={"user_input": ERASED}, headers=ACME)
+    assert r.status_code in (404, 405)
+
+
 @pytest.mark.parametrize(
     "text,kept,gone",
     [

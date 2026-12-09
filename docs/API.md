@@ -48,15 +48,6 @@ Kiểm tra một bước trên dữ kiện máy đọc (chưa xác nhận, khôn
 - 200: Successful Response → AuditResult
 - 422: Validation Error → HTTPValidationError
 
-### `POST /api/v1/forensics/verify`
-
-Kiểm chứng và lưu audit log.
-
-- Auth: `X-API-Key` header
-- Body: `application/json` VerifyRequest
-- 200: Successful Response → AuditResult
-- 422: Validation Error → HTTPValidationError
-
 ### `GET /api/v1/forensics/audit/{audit_id}`
 
 Xem một bản ghi audit.
@@ -228,10 +219,6 @@ Tra Cuu Luat.
 
 - `extraction_id` (string)
 - `facts` (object): Dữ kiện đã xác nhận theo từng lĩnh vực của bản trích xuất: {scenario: {tên dữ kiện: giá trị}}. Phải gửi mọi dữ kiện có used_by_rules; null nghĩa là chưa rõ. Dữ kiện không gửi được coi là chưa rõ (null), không bao giờ lấy giá trị máy đọc.
-
-### VerifyRequest
-
-- `user_input` (string, 3-2000 characters)
 
 ### Violation
 

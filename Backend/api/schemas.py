@@ -43,10 +43,6 @@ class AuditRequest(BaseModel):
     )
 
 
-class VerifyRequest(BaseModel):
-    user_input: str = Field(min_length=3, max_length=2000, examples=[CONTRACT_EXAMPLE])
-
-
 class Violation(BaseModel):
     rule: str = Field(description="Mã quy tắc, ví dụ CONTRACT-PENALTY-CAP")
     title: str
