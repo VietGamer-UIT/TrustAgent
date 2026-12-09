@@ -218,7 +218,7 @@ Tra Cuu Luat.
 ### VerifyFactsRequest
 
 - `extraction_id` (string)
-- `facts` (object): Dữ kiện đã xác nhận theo từng lĩnh vực của bản trích xuất: {scenario: {tên dữ kiện: giá trị}}. Phải gửi mọi dữ kiện có used_by_rules; null nghĩa là chưa rõ. Dữ kiện không gửi được coi là chưa rõ (null), không bao giờ lấy giá trị máy đọc.
+- `facts` (object): Dữ kiện đã xác nhận theo từng lĩnh vực của bản trích xuất: {scenario: {tên dữ kiện: giá trị}}. Phải gửi mọi dữ kiện có used_by_rules (thiếu thì 422); null nghĩa là chưa rõ. Dữ kiện không quy tắc nào dùng tới thì có thể bỏ, khi đó được coi là chưa rõ (null), không bao giờ lấy giá trị máy đọc.
 
 ### Violation
 
