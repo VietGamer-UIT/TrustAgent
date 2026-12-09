@@ -19,15 +19,17 @@ interface Props {
 /** The redacted description, with every fact's evidence highlighted. Pointing at (or focusing) a highlight marks
  *  the facts read from it; a fact pointed at in the table marks its words here. Plain text nodes only. */
 export function DocumentView({ text, owners, active, onActivate }: Props) {
-  const cuts = new Set([0, text.length])
+  // The server counts characters as code points; a JS string index counts UTF-16 units (an emoji is two).
+  const chars = Array.from(text)
+  const cuts = new Set([0, chars.length])
   for (const o of owners) for (const e of o.evidence) cuts.add(e.start).add(e.end)
-  const points = [...cuts].filter((p) => p >= 0 && p <= text.length).sort((a, b) => a - b)
+  const points = [...cuts].filter((p) => p >= 0 && p <= chars.length).sort((a, b) => a - b)
 
   const pieces = []
   for (let i = 0; i + 1 < points.length; i++) {
     const [a, b] = [points[i], points[i + 1]]
     const covering = owners.filter((o) => o.evidence.some((e) => e.start <= a && e.end >= b))
-    const words = text.slice(a, b)
+    const words = chars.slice(a, b).join('')
     if (!covering.length) {
       pieces.push(<span key={a}>{words}</span>)
       continue
