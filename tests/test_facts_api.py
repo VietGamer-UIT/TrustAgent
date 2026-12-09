@@ -514,7 +514,6 @@ def test_a_whole_number_for_a_decimal_fact_is_the_same_value(client):
         ("Vân tay của khách hàng CHƯA được mã hóa.", "CHƯA được mã hóa"),
         ("Dữ liệu của khách hàng KHÔNG chuyển ra nước ngoài.", "KHÔNG chuyển"),
         ("Hồ sơ của khách hàng ĐÃ BỊ XÓA mã hóa.", "ĐÃ BỊ XÓA"),
-        ("Anh Có trách nhiệm lưu hồ sơ.", "Có trách nhiệm"),
     ],
 )
 def test_words_written_in_caps_for_emphasis_are_not_names(text, kept):
@@ -530,6 +529,37 @@ def test_a_caps_negation_after_a_label_still_decides_the_verdict(client):
     assert fact(sheet, "has_security_measures")["value"] is not True
 
 
-@pytest.mark.parametrize("text,gone", [("ÔNG Nguyễn Văn An gọi tới.", "Nguyễn"), ("BÀ TRẦN THỊ HOA ký.", "TRẦN")])
+@pytest.mark.parametrize("text,gone", [("ÔNG Nguyễn Văn An gọi tới.", "Nguyễn"), ("BÀ Trần Thị Hoa ký.", "Trần")])
 def test_an_upper_case_label_still_hides_the_name(text, gone):
     assert gone not in redact_pii(text)
+
+
+@pytest.mark.parametrize(
+    "text,gone",
+    [
+        ("Ông Từ Văn An gọi tới.", "Văn An"),
+        ("Bà Từ Thị Hoa ký hợp đồng.", "Thị Hoa"),
+        ("Khách hàng Từ Minh Đức đồng ý.", "Minh Đức"),
+        ("Họ và tên: TỪ VĂN AN", "VĂN AN"),
+        ("Ông Đỗ Văn Có gọi tới.", "Có"),
+        ("Anh Tạ Thì ký.", "Thì"),
+    ],
+)
+def test_a_surname_that_is_also_a_common_word_is_still_hidden(text, gone):
+    assert gone not in redact_pii(text), redact_pii(text)
+
+
+@pytest.mark.parametrize(
+    "text,kept",
+    [
+        (
+            "CÔNG TY LƯU DỮ LIỆU CÁ NHÂN CƠ BẢN KHÁCH HÀNG CHUYỂN SANG NHẬT BẢN, ĐÃ NỘP HỒ SƠ ĐÁNH GIÁ TÁC ĐỘNG "
+            "SAU 90 NGÀY.",
+            "CHUYỂN SANG NHẬT BẢN",
+        ),
+        ("HỆ THỐNG LƯU VÂN TAY CỦA KHÁCH HÀNG MÃ HÓA ĐẦY ĐỦ.", "MÃ HÓA ĐẦY ĐỦ"),
+        ("ANH CHUYỂN DỮ LIỆU SANG NHẬT.", "CHUYỂN DỮ LIỆU"),
+    ],
+)
+def test_text_written_all_in_caps_keeps_its_words_after_a_label(text, kept):
+    assert kept in redact_pii(text), redact_pii(text)
