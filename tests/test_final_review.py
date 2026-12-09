@@ -286,3 +286,15 @@ def test_a_row_never_shows_the_same_words_twice(pipeline, text):
             spans = [(e.start, e.end) for e in f.evidence]
             inside = [a for a in spans for b in spans if a != b and b[0] <= a[0] and a[1] <= b[1]]
             assert not inside, (f.name, [e.text for e in f.evidence])
+
+
+def test_sentences_that_say_nay_do_not_pile_into_the_evidence(pipeline):
+    text = " ".join(["Hệ thống lưu vân tay nhân viên có mã hóa."] + ["Văn phòng này ở Hà Nội."] * 40)
+    rows = {f.name: f for r in pipeline.extract(text).readings for f in r.facts}
+    assert len(rows["has_security_measures"].evidence) <= 4
+
+
+def test_song_song_is_not_a_contrast(pipeline):
+    text = "Hệ thống lưu vân tay nhân viên có mã hóa. Văn phòng ở Hà Nội. Song song, công ty mở thêm chi nhánh."
+    rows = {f.name: f for r in pipeline.extract(text).readings for f in r.facts}
+    assert not any("chi nhánh" in e.text for e in rows["has_security_measures"].evidence)

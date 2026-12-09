@@ -1066,7 +1066,9 @@ def extract_with_evidence(scenario: ScenarioType, lowered: str) -> tuple[BaseMod
 # Where a clause splits into parts that may say different things: before a conjunction, which stays with its part.
 _EVIDENCE_JOINT = re.compile(r"\s+(?=(?:và|nhưng|song|còn|mà|rồi|tuy nhiên)\s)")
 # A sentence that opens with a contrast or points back ("tính năng đó") qualifies facts read before it.
-_OPENS_WITH_CONTRAST = re.compile(r"(?:tuy vậy|tuy nhiên|tuy thế|dù vậy|mặc dù vậy|thế nhưng|nhưng|song)\b")
+_OPENS_WITH_CONTRAST = re.compile(r"(?:tuy vậy|tuy nhiên|tuy thế|dù vậy|mặc dù vậy|thế nhưng|nhưng|song(?!\s+song))\b")
+# How many sentences back a sentence that points back may reach: one sentence in between, not a whole page.
+_REACH_BACK = 3
 _POINTS_BACK = re.compile(r"\b(?:đó|này|ấy)\b")
 
 
@@ -1092,7 +1094,8 @@ def _attach_unread_clauses(text: str, read: dict[str, list[Span]], spans: dict[s
         previous = facts_of[i - 1] if i else set()
         if not previous and parts and _refers_back(text, parts[0][0][0], parts[-1][0][1]):
             # "... có mã hóa. Máy chủ ở Hà Nội. Tuy vậy, tính năng đó đã bị gỡ bỏ.": the nearest earlier facts.
-            previous = next((facts_of[k] for k in range(i - 1, -1, -1) if facts_of[k]), set())
+            nearest = range(i - 1, max(i - _REACH_BACK, 0) - 1, -1)
+            previous = next((facts_of[k] for k in nearest if facts_of[k]), set())
         for j, (part, here) in enumerate(parts):
             if here:
                 continue
