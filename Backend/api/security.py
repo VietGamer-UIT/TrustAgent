@@ -65,6 +65,7 @@ class RateLimiter:
     def __init__(self, per_minute: int) -> None:
         self.per_minute = per_minute
         self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._swept = float("-inf")
 
     def retry_after(self, tenant: str, now: float | None = None) -> int:
         """Record a hit; return 0 if allowed, else seconds until the oldest hit leaves the window."""
@@ -84,13 +85,24 @@ class RateLimiter:
         while hits and now - hits[0] >= 60:
             hits.popleft()
         if not hits:
-            del self._hits[key]  # keep memory bounded by the addresses active this minute
+            del self._hits[key]
             return 0
         return max(1, int(60 - (now - hits[0])) + 1) if len(hits) >= self.per_minute else 0
 
     def record(self, key: str, now: float | None = None) -> None:
-        if self.per_minute > 0:
-            self._hits[key].append(time.monotonic() if now is None else now)
+        if self.per_minute <= 0:
+            return
+        now = time.monotonic() if now is None else now
+        if now - self._swept >= 60:
+            # Once a minute, forget keys with no hit in the last minute: memory stays bounded by the keys active
+            # in about the last two minutes, however many distinct addresses send a wrong key.
+            self._swept = now
+            for stale in [k for k, hits in self._hits.items() if not hits or now - hits[-1] >= 60]:
+                del self._hits[stale]
+        self._hits[key].append(now)
+
+    def __len__(self) -> int:
+        return len(self._hits)
 
 
 class SecurityMiddleware:
