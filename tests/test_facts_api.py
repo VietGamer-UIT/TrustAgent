@@ -441,3 +441,19 @@ def test_a_qualifier_in_the_next_sentence_is_in_the_evidence(client):
 @pytest.mark.parametrize("text", ["Danh sách khách hàng VIP được mã hóa.", "anh IT phụ trách phân quyền truy cập"])
 def test_one_all_caps_word_after_a_label_is_an_acronym(text):
     assert redact_pii(text) == text
+
+
+@pytest.mark.parametrize(
+    "text,kept,gone",
+    [
+        ("Liên hệ chị HOA để lấy hồ sơ.", "Liên hệ chị", "HOA"),
+        ("Gửi cho anh NAM bản sao.", "Gửi cho anh", "NAM"),
+        ("Bà LAN Nguyễn ký hợp đồng.", "ký hợp đồng", "LAN"),
+        ("Khách hàng VIP Nguyễn Văn Bình đã đồng ý.", "Khách hàng VIP", "Bình"),
+        ("Ông Nguyễn VĂN AN là giám đốc.", "là giám đốc", "VĂN AN"),
+        ("anh IT Trần Văn Bình phụ trách.", "anh IT", "Trần"),
+    ],
+)
+def test_all_caps_and_mixed_names_after_a_label_are_redacted(text, kept, gone):
+    out = redact_pii(text)
+    assert kept in out and gone not in out.replace("[NAME]", ""), out

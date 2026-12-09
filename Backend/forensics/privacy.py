@@ -32,12 +32,14 @@ PLACEHOLDERS = (EMAIL, ACCOUNT, ID_CARD, PHONE, CARD, NAME)
 # cross-border rules read them; so does the province name "Bà Rịa".
 _UPPER = "".join(c for c in map(chr, range(0x41, 0x1F00)) if c.isupper() and c.isalpha())
 _LOWER = "".join(c for c in map(chr, range(0x61, 0x1F00)) if c.islower() and c.isalpha())
-# All-caps needs two words: one ("khách hàng VIP", "anh IT") is an acronym, not a name.
-_CAPS_WORD = rf"[{_UPPER}]+"
-_NAME = rf"[{_UPPER}][{_LOWER}]*(?:[ \t]+[{_UPPER}][{_LOWER}]*){{0,3}}|{_CAPS_WORD}(?:[ \t]+{_CAPS_WORD}){{1,3}}"
+# A name word is capitalised or all caps ("Nguyễn VĂN AN", "chị HOA"). A role acronym right after the label is not
+# a name and stays, and the name after it goes ("khách hàng VIP Nguyễn Văn B" -> "khách hàng VIP [NAME]").
+_WORD = rf"[{_UPPER}](?:[{_LOWER}]*|[{_UPPER}]*)"
+_ROLE = r"(?:VIP|IT|HR|KH|NV|CEO|CFO|CTO|COO|KTT|GĐ|PGĐ)"
+_NAME = rf"{_WORD}(?:[ \t]+{_WORD}){{0,3}}"
 _NAME_LABEL = re.compile(
-    rf"\b((?:[Bb]à|[Ôô]ng|[Aa]nh|[Cc]hị|[Kk]hách hàng|[Hh]ọ(?: và)? tên)(?:[ \t]*:[ \t]*|[ \t]+))"
-    rf"(?!(?i:{COUNTRIES}|việt nam|quốc|rịa)\b)({_NAME})\b"
+    rf"\b((?:[Bb]à|[Ôô]ng|[Aa]nh|[Cc]hị|[Kk]hách hàng|[Hh]ọ(?: và)? tên)(?:[ \t]*:[ \t]*|[ \t]+)(?:{_ROLE}[ \t]+)?)"
+    rf"(?!(?i:{COUNTRIES}|việt nam|quốc|rịa)\b)(?!{_ROLE}\b)({_NAME})\b"
 )
 
 _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
