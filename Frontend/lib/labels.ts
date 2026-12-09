@@ -62,7 +62,7 @@ export function formatValue(value: FactValue, label = ''): string {
   return `${value.toLocaleString('vi-VN')}${unit ? ` ${unit}` : ''}`
 }
 
-/** The label as a direct question ("Đã áp dụng biện pháp bảo mật chưa?"). */
+/** A label worded as a question ("... chưa", "... không") gets its question mark; a noun phrase stays as it is. */
 export function asQuestion(label: string): string {
-  return label.endsWith('?') ? label : `${label}?`
+  return /\s(không|chưa)$/.test(label) ? `${label}?` : label
 }

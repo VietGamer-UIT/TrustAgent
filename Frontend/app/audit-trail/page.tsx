@@ -127,22 +127,27 @@ function Filter({
 
 function Record({ record: r }: { record: AuditRecord }) {
   const tone = STATUS_TONE[r.status]
-  const when = new Date(r.created_at).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
+  const when = new Date(r.created_at).toLocaleString('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
   return (
     <li className={cn('sheet border-l-[6px] px-4 py-3', tone.bar)}>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+      <div className="flex flex-col gap-y-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-x-4">
         <p className={cn('font-semibold', tone.text)}>{STATUS_LABELS[r.status]}</p>
         <p className="text-xs text-ink-soft">
           <time dateTime={r.created_at}>{when}</time>
         </p>
       </div>
       <p className="mt-1 text-xs text-ink-soft">
-        {scenarioLabel(r.scenario_type)} ·{' '}
-        {r.basis === 'confirmed' ? 'Dữ kiện đã được xác nhận' : 'Kiểm tra một bước, dữ kiện chưa xác nhận'}
+        {scenarioLabel(r.scenario_type)}. {r.basis === 'confirmed' ? 'Dữ kiện đã được xác nhận.' : 'Kiểm tra một bước, dữ kiện chưa xác nhận.'}
       </p>
       <details className="mt-2">
         <summary className="flex min-h-[44px] cursor-pointer items-center text-sm">
-          <span className="line-clamp-1 font-serif">{r.user_input}</span>
+          <span className="line-clamp-2 font-serif">{r.user_input}</span>
         </summary>
         <div className="space-y-3 pb-2">
           <p className="whitespace-pre-wrap font-serif text-sm leading-7">{r.user_input}</p>

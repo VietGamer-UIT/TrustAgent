@@ -15,7 +15,7 @@ module.exports = {
         ink: { DEFAULT: '#1C2420', soft: '#4F5B55' },
         rule: { DEFAULT: '#D3D9D4', strong: '#9AA59F' },
         pen: { DEFAULT: '#1F4E9C', wash: '#E8EEF8' },
-        marker: { DEFAULT: '#FDF0A6', strong: '#F5D547' },
+        marker: { DEFAULT: '#FDF5C4', strong: '#F5D547' },
         seal: { DEFAULT: '#A1261D', wash: '#FBECEA' },
         pass: { DEFAULT: '#2E6A3B', wash: '#E9F3EB' },
         caution: { DEFAULT: '#7A5100', wash: '#FBF1DD' },

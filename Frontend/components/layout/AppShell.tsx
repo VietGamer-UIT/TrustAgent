@@ -33,7 +33,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                       aria-current={active ? 'page' : undefined}
                       className={cn(
                         'inline-flex min-h-[44px] items-center rounded-md px-3 text-sm font-medium',
-                        active ? 'bg-pen-wash text-pen' : 'text-ink-soft hover:text-ink',
+                        active ? 'font-semibold text-ink underline decoration-2 underline-offset-8' : 'text-ink-soft hover:text-ink',
                       )}
                     >
                       {label}

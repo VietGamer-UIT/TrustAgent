@@ -5,8 +5,15 @@ import { ApiError, Extraction, FactValue, Verdict, errorMessage, extractFacts, v
 import { AREAS, scenarioLabel } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import { DocumentView, EvidenceOwner } from '@/components/check/DocumentView'
-import { Answer, FactTable, keyOf, needsAnswer } from '@/components/check/FactTable'
-import { ChangedRows, DecisionSupportNote, OpenQuestions, StatusBlock, ViolationList } from '@/components/check/VerdictView'
+import { Answer, FactTable, initialAnswer, isAssumed, keyOf, mustSettle } from '@/components/check/FactTable'
+import {
+  ChangedRows,
+  ConfirmedAssumptions,
+  DecisionSupportNote,
+  OpenQuestions,
+  StatusBlock,
+  ViolationList,
+} from '@/components/check/VerdictView'
 
 type Phase = 'input' | 'reading' | 'review' | 'judging' | 'verdict'
 const MAX_CHARS = 2000
@@ -49,7 +56,7 @@ export default function CheckPage() {
       for (const s of result.scenarios)
         for (const f of s.facts) {
           const key = keyOf(s.scenario, f.name)
-          next[key] = keep[key] ?? { value: f.value, decided: f.value !== null }
+          next[key] = keep[key] ?? initialAnswer(f)
         }
       setSheet(result)
       setAreas(named)
@@ -89,7 +96,10 @@ export default function CheckPage() {
   }
 
   const rows = useMemo(() => sheet?.scenarios.flatMap((s) => s.facts.map((f) => ({ s, f }))) ?? [], [sheet])
-  const unanswered = rows.filter(({ s, f }) => needsAnswer(f) && !answers[keyOf(s.scenario, f.name)]?.decided)
+  const unanswered = rows.filter(({ s, f }) => mustSettle(f) && !answers[keyOf(s.scenario, f.name)]?.decided)
+  const assumedConfirmed = rows
+    .filter(({ s, f }) => isAssumed(f) && answers[keyOf(s.scenario, f.name)]?.decided && answers[keyOf(s.scenario, f.name)].value === f.value)
+    .map(({ f }) => f)
   const owners: EvidenceOwner[] = rows.map(({ s, f }) => ({ key: keyOf(s.scenario, f.name), label: f.label, evidence: f.evidence }))
   const missingAreas = AREAS.filter((a) => !sheet?.scenarios.some((s) => s.scenario === a))
   const current = STEPS.findIndex(([phases]) => phases.includes(phase))
@@ -120,9 +130,9 @@ export default function CheckPage() {
       </ol>
 
       {problem && (
-        <div role="alert" className="no-print mt-6 flex flex-wrap items-center justify-between gap-3 rounded-md border border-seal bg-seal-wash px-4 py-3">
+        <div role="alert" className="no-print mt-6 flex max-w-3xl flex-wrap items-center justify-between gap-3 rounded-md border border-caution bg-caution-wash px-4 py-3">
           <p className="text-sm text-ink">
-            <span className="font-semibold text-seal">Chưa thực hiện được. </span>
+            <span className="font-semibold text-caution">Chưa thực hiện được. </span>
             {problem.message}
           </p>
           <button type="button" className="btn-quiet" onClick={problem.retry}>
@@ -197,8 +207,9 @@ export default function CheckPage() {
             Rà dữ kiện máy đã đọc
           </h2>
           <p className="mt-1 max-w-prose text-sm text-ink-soft">
-            Mỗi dòng là một dữ kiện các quy tắc cần, kèm đoạn chữ máy dựa vào. Trả lời các câu ghi “Cần trả lời”, sửa
-            dòng đọc sai, rồi xem kết luận. Trỏ hoặc chuyển tới một dòng để thấy đoạn chữ tương ứng trong mô tả.
+            Mỗi dòng là một dữ kiện các quy tắc cần, kèm đoạn chữ máy dựa vào. Trả lời các dòng ghi “Cần trả lời”, xác
+            nhận các giá trị máy giả định (ô viền đứt), sửa dòng đọc sai, rồi xem kết luận. Trỏ hoặc chuyển tới một dòng
+            để thấy đoạn chữ tương ứng trong mô tả.
           </p>
           <div className="mt-5 grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
             <div className="lg:sticky lg:top-6 lg:self-start">
@@ -239,7 +250,7 @@ export default function CheckPage() {
           <div className="no-print sticky bottom-0 mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-rule-strong bg-paper py-3">
             <p id="remaining" className={cn('text-sm', unanswered.length ? 'font-semibold text-caution' : 'text-ink-soft')} aria-live="polite">
               {unanswered.length
-                ? `Còn ${unanswered.length} câu hỏi cần trả lời (chọn “Chưa rõ” nếu không biết).`
+                ? `Còn ${unanswered.length} dòng cần trả lời hoặc xác nhận (chọn “Chưa rõ” nếu không biết).`
                 : 'Đã đủ dữ kiện để kết luận.'}
             </p>
             <div className="flex flex-wrap gap-2">
@@ -266,6 +277,7 @@ export default function CheckPage() {
           <ViolationList violations={verdict.violations} />
           <OpenQuestions missing={verdict.missing_facts} />
           <ChangedRows changed={verdict.changed_facts} />
+          <ConfirmedAssumptions rows={assumedConfirmed} />
           <section aria-labelledby="doc-h">
             <h3 id="doc-h" className="text-base font-semibold">
               Mô tả đã kiểm tra

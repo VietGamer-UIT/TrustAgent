@@ -1,6 +1,6 @@
 'use client'
 
-import type { AuditStatus, ChangedFact, MissingFact, Violation } from '@/lib/api'
+import type { AuditStatus, ChangedFact, FactRow, MissingFact, Violation } from '@/lib/api'
 import { STATUS_LABELS, STATUS_MEANING, formatValue, scenarioLabel } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 
@@ -16,7 +16,7 @@ export function StatusBlock({ status, scenario }: { status: AuditStatus; scenari
   const tone = STATUS_TONE[status]
   return (
     <div className={cn('rounded-md border border-rule border-l-[6px] px-5 py-4', tone.bar, tone.wash)}>
-      <p className="text-xs text-ink-soft">Kết luận{scenario ? `, ${scenarioLabel(scenario)}` : ''}</p>
+      <p className="text-xs text-ink-soft">{scenario ? `Kết luận cho lĩnh vực ${scenarioLabel(scenario)}` : 'Kết luận'}</p>
       <h2 className={cn('mt-1 text-xl font-bold', tone.text)}>{STATUS_LABELS[status]}</h2>
       <p className="mt-1 max-w-prose text-sm text-ink">{STATUS_MEANING[status]}</p>
     </div>
@@ -36,7 +36,7 @@ export function ViolationList({ violations }: { violations: Violation[] }) {
             <p className="font-semibold">{v.title}</p>
             <p className="mt-2 max-w-prose text-sm">{v.detail}</p>
             <figure className="mt-3 border-l-2 border-seal pl-4">
-              <blockquote className="font-serif text-sm italic text-ink">“{v.quote}”</blockquote>
+              {v.quote && <blockquote className="font-serif text-sm text-ink">“{v.quote}”</blockquote>}
               <figcaption className="mt-1 text-xs font-semibold text-ink-soft">{v.legal_reference}</figcaption>
             </figure>
           </li>
@@ -69,33 +69,41 @@ export function ChangedRows({ changed }: { changed: ChangedFact[] }) {
         Dữ kiện người dùng đã sửa ({changed.length})
       </h3>
       {changed.length === 0 ? (
-        <p className="mt-2 text-sm text-ink-soft">Không sửa dòng nào: kết luận dựa trên dữ kiện máy đọc, đã được xác nhận.</p>
+        <p className="mt-2 text-sm text-ink-soft">Không sửa dòng nào so với máy đọc.</p>
       ) : (
-        <div className="mt-2 overflow-x-auto">
-          <table className="w-full min-w-[32rem] border-collapse text-sm">
-            <thead>
-              <tr className="border-b border-rule-strong text-left text-xs text-ink-soft">
-                <th scope="col" className="py-2 pr-4 font-medium">Dữ kiện</th>
-                <th scope="col" className="py-2 pr-4 font-medium">Máy đọc</th>
-                <th scope="col" className="py-2 font-medium">Đã xác nhận</th>
-              </tr>
-            </thead>
-            <tbody>
-              {changed.map((c) => (
-                <tr key={`${c.scenario}.${c.fact}`} className="border-b border-rule align-top">
-                  <th scope="row" className="py-2 pr-4 text-left font-normal">
-                    {c.label}
-                  </th>
-                  <td className="py-2 pr-4 text-ink-soft">
-                    <s>{formatValue(c.machine_value, c.label)}</s>
-                  </td>
-                  <td className="py-2 font-semibold text-pen">{formatValue(c.confirmed_value, c.label)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ul className="mt-2 divide-y divide-rule border-y border-rule">
+          {changed.map((c) => (
+            <li key={`${c.scenario}.${c.fact}`} className="py-2 text-sm">
+              <p>{c.label}</p>
+              <p className="mt-1 flex flex-wrap gap-x-4 text-xs">
+                <span className="text-ink-soft">
+                  Máy đọc: <s>{formatValue(c.machine_value, c.label)}</s>
+                </span>
+                <span className="font-semibold text-pen">Đã xác nhận: {formatValue(c.confirmed_value, c.label)}</span>
+              </p>
+            </li>
+          ))}
+        </ul>
       )}
+    </section>
+  )
+}
+
+/** Values the machine assumed (the text does not state them) and the person kept, said apart from read facts. */
+export function ConfirmedAssumptions({ rows }: { rows: FactRow[] }) {
+  if (!rows.length) return null
+  return (
+    <section aria-labelledby="assumed-h">
+      <h3 id="assumed-h" className="text-base font-semibold">
+        Mô tả không nêu, người dùng xác nhận ({rows.length})
+      </h3>
+      <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
+        {rows.map((r) => (
+          <li key={r.name}>
+            {r.label}: <span className="font-semibold text-pen">{formatValue(r.value, r.label)}</span>
+          </li>
+        ))}
+      </ul>
     </section>
   )
 }

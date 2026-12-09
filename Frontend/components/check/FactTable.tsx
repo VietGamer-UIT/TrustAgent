@@ -5,7 +5,7 @@ import type { FactRow, FactValue, ScenarioFacts } from '@/lib/api'
 import { FACT_STATUS_LABELS, asQuestion, formatValue, unitOf } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 
-/** What the person has said about one fact: its value, and whether they (or a clear reading) settled it. */
+/** What the person has said about one fact: its value, and whether it is settled (read clearly, or chosen). */
 export interface Answer {
   value: FactValue
   decided: boolean
@@ -13,9 +13,19 @@ export interface Answer {
 
 export const keyOf = (scenario: string, name: string) => `${scenario}.${name}`
 
-/** The machine could not read it and a rule that may apply cannot decide without it: the person answers first. */
-export function needsAnswer(row: FactRow): boolean {
-  return row.needs_answer
+/** A value the machine filled in although the text does not state it ("not mentioned" read as "no"). */
+export function isAssumed(row: FactRow): boolean {
+  return row.used_by_rules && row.status !== 'stated' && row.value !== null
+}
+
+/** Rows the person must settle before a verdict: questions the verdict depends on, and assumed values. */
+export function mustSettle(row: FactRow): boolean {
+  return row.needs_answer || isAssumed(row)
+}
+
+/** The starting answer: only a value the text states clearly counts as settled. */
+export function initialAnswer(row: FactRow): Answer {
+  return { value: row.value, decided: row.value !== null && row.status === 'stated' }
 }
 
 interface Props {
@@ -27,48 +37,35 @@ interface Props {
 }
 
 export function FactTable({ scenarios, answers, active, onAnswer, onActivate }: Props) {
+  const line = (s: ScenarioFacts, row: FactRow) => (
+    <FactLine
+      key={row.name}
+      row={row}
+      rowKey={keyOf(s.scenario, row.name)}
+      answer={answers[keyOf(s.scenario, row.name)]}
+      active={active.has(keyOf(s.scenario, row.name))}
+      onAnswer={onAnswer}
+      onActivate={onActivate}
+    />
+  )
   return (
     <div className="space-y-6">
       {scenarios.map((s) => {
-        // Questions the person must answer come first; the rest keep the order the rules list them in.
-        const used = [...s.facts.filter((f) => f.needs_answer), ...s.facts.filter((f) => f.used_by_rules && !f.needs_answer)]
+        // Rows to settle come first; the rest keep the order the rules list them in.
+        const used = [...s.facts.filter(mustSettle), ...s.facts.filter((f) => f.used_by_rules && !mustSettle(f))]
         const unused = s.facts.filter((f) => !f.used_by_rules)
         return (
           <section key={s.scenario} aria-labelledby={`area-${s.scenario}`} className="sheet">
             <h3 id={`area-${s.scenario}`} className="border-b border-rule px-4 py-3 text-sm font-semibold text-ink">
               {s.label}
             </h3>
-            <ul>
-              {used.map((row) => (
-                <FactLine
-                  key={row.name}
-                  row={row}
-                  rowKey={keyOf(s.scenario, row.name)}
-                  answer={answers[keyOf(s.scenario, row.name)]}
-                  active={active.has(keyOf(s.scenario, row.name))}
-                  onAnswer={onAnswer}
-                  onActivate={onActivate}
-                />
-              ))}
-            </ul>
+            <ul>{used.map((row) => line(s, row))}</ul>
             {unused.length > 0 && (
               <details className="border-t border-rule">
                 <summary className="flex min-h-[44px] cursor-pointer items-center px-4 text-xs text-ink-soft">
-                  {unused.length} dữ kiện không quy tắc nào dùng tới với mô tả này
+                  Xem {unused.length} dữ kiện khác, không ảnh hưởng kết luận của mô tả này
                 </summary>
-                <ul>
-                  {unused.map((row) => (
-                    <FactLine
-                      key={row.name}
-                      row={row}
-                      rowKey={keyOf(s.scenario, row.name)}
-                      answer={answers[keyOf(s.scenario, row.name)]}
-                      active={active.has(keyOf(s.scenario, row.name))}
-                      onAnswer={onAnswer}
-                      onActivate={onActivate}
-                    />
-                  ))}
-                </ul>
+                <ul>{unused.map((row) => line(s, row))}</ul>
               </details>
             )}
           </section>
@@ -94,17 +91,15 @@ function FactLine({
   onActivate: (keys: ReadonlySet<string> | null) => void
 }) {
   const id = useId()
-  const open = needsAnswer(row)
-  // A rule reads it but the text does not say it clearly: asked as a question, even when not required.
-  const asked = open || (row.used_by_rules && row.status !== 'stated')
-  const changed = answer.value !== row.value
-  const waiting = open && !answer.decided
+  const pending = mustSettle(row) && !answer.decided
+  const assumed = isAssumed(row)
+  const changed = answer.decided && answer.value !== row.value
   const activate = () => onActivate(new Set([rowKey]))
   return (
     <li
       className={cn(
         'grid gap-3 border-t border-rule px-4 py-4 first:border-t-0 md:grid-cols-[minmax(0,1fr)_auto] md:gap-6',
-        open && 'border-l-4 border-l-caution',
+        pending && 'border-l-4 border-l-caution bg-caution-wash/50',
         active && 'bg-marker/40',
       )}
       onMouseEnter={activate}
@@ -113,17 +108,17 @@ function FactLine({
       onBlur={() => onActivate(null)}
     >
       <div className="min-w-0">
-        <p id={`${id}-q`} className={cn('text-sm', asked ? 'font-semibold' : 'font-medium')}>
-          {asked ? asQuestion(row.label) : row.label}
+        <p id={`${id}-q`} className={cn('text-sm', pending ? 'font-semibold' : 'font-medium')}>
+          {asQuestion(row.label)}
         </p>
         <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-soft">
-          <span className={cn(row.status !== 'stated' && 'font-semibold text-caution')}>
-            {FACT_STATUS_LABELS[row.status]}
-          </span>
-          <span>{row.source === 'llm' ? 'Mô hình ngôn ngữ đề xuất' : 'Đọc bằng từ khóa'}</span>
-          {waiting && <span className="font-semibold text-caution">Cần trả lời</span>}
+          {pending && (
+            <span className="font-semibold text-caution">{row.needs_answer ? 'Cần trả lời' : 'Cần xác nhận'}</span>
+          )}
+          <span>{FACT_STATUS_LABELS[row.status]}</span>
+          {row.source === 'llm' && <span>Mô hình ngôn ngữ đề xuất</span>}
         </p>
-        {row.evidence.length > 0 ? (
+        {row.evidence.length > 0 && (
           <blockquote className="mt-2 border-l-2 border-rule-strong pl-3 font-serif text-sm text-ink">
             {row.evidence.map((e) => (
               <span key={`${e.start}-${e.end}`} className="block">
@@ -131,10 +126,14 @@ function FactLine({
               </span>
             ))}
           </blockquote>
-        ) : (
-          <p className="mt-2 text-xs text-ink-soft">Không có đoạn nào trong mô tả nói về điều này.</p>
         )}
-        {changed && answer.decided && (
+        {assumed && !answer.decided && (
+          <p className="mt-2 text-xs text-ink">
+            Máy giả định <strong>{formatValue(row.value, row.label)}</strong> vì mô tả không nêu. Chọn một câu trả lời để
+            xác nhận.
+          </p>
+        )}
+        {changed && (
           <p className="mt-2 text-xs">
             <span className="text-ink-soft">Máy đọc: </span>
             <s className="text-ink-soft">{formatValue(row.value, row.label)}</s>
@@ -159,6 +158,7 @@ const CHOICES: Array<[string, FactValue]> = [
   ['Chưa rõ', null],
 ]
 
+/** Filled black: the text states it. Filled blue: the person chose it. Dashed: the machine's unconfirmed guess. */
 function BooleanChoice({
   labelledBy,
   row,
@@ -172,16 +172,23 @@ function BooleanChoice({
 }) {
   const name = useId()
   return (
-    <div role="radiogroup" aria-labelledby={labelledBy} className="grid grid-cols-3 overflow-hidden rounded-md border border-rule-strong">
+    <div role="radiogroup" aria-labelledby={labelledBy} className="grid grid-cols-3 gap-1">
       {CHOICES.map(([text, value]) => {
         const checked = answer.decided && answer.value === value
-        const byPerson = checked && (value !== row.value || row.value === null)
+        const byPerson = checked && (value !== row.value || row.status !== 'stated')
+        const guess = !answer.decided && value !== null && answer.value === value
         return (
           <label
             key={text}
             className={cn(
-              'relative flex min-h-[44px] cursor-pointer items-center justify-center border-l border-rule-strong text-sm first:border-l-0 has-[:focus-visible]:outline has-[:focus-visible]:outline-[3px] has-[:focus-visible]:-outline-offset-[3px] has-[:focus-visible]:outline-pen',
-              checked ? (byPerson ? 'bg-pen font-semibold text-white' : 'bg-ink font-semibold text-white') : 'bg-sheet text-ink hover:bg-paper',
+              'relative flex min-h-[44px] cursor-pointer items-center justify-center rounded-md border text-sm has-[:focus-visible]:outline has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-pen',
+              checked
+                ? byPerson
+                  ? 'border-pen bg-pen font-semibold text-white'
+                  : 'border-ink bg-ink font-semibold text-white'
+                : guess
+                  ? 'border-2 border-dashed border-ink bg-sheet font-semibold text-ink'
+                  : 'border-rule-strong bg-sheet text-ink hover:border-ink',
             )}
           >
             <input
@@ -192,6 +199,7 @@ function BooleanChoice({
               onChange={() => onChange({ value, decided: true })}
             />
             {text}
+            {guess && <span className="sr-only"> (máy giả định, chưa xác nhận)</span>}
           </label>
         )
       })}
@@ -212,13 +220,14 @@ function NumberEntry({
 }) {
   const unit = unitOf(row.label)
   const unknown = answer.decided && answer.value === null
-  const byPerson = answer.decided && answer.value !== row.value
+  const byPerson = answer.decided && (answer.value !== row.value || row.status !== 'stated')
+  const guess = !answer.decided && typeof answer.value === 'number'
   return (
-    <div className="flex items-stretch gap-2">
+    <div className="flex flex-wrap items-stretch gap-2">
       <div
         className={cn(
-          'flex min-h-[44px] flex-1 items-center rounded-md border bg-sheet focus-within:outline focus-within:outline-[3px] focus-within:outline-offset-2 focus-within:outline-pen',
-          byPerson ? 'border-pen' : 'border-rule-strong',
+          'flex min-h-[44px] min-w-0 flex-1 items-center rounded-md bg-sheet focus-within:outline focus-within:outline-[3px] focus-within:outline-offset-2 focus-within:outline-pen',
+          guess ? 'border-2 border-dashed border-ink' : byPerson ? 'border border-pen' : 'border border-rule-strong',
         )}
       >
         <input
@@ -240,13 +249,22 @@ function NumberEntry({
         />
         {unit && <span className="pr-3 text-xs text-ink-soft">{unit}</span>}
       </div>
+      {guess && (
+        <button
+          type="button"
+          onClick={() => onChange({ value: answer.value, decided: true })}
+          className="min-h-[44px] rounded-md border border-rule-strong bg-sheet px-3 text-sm text-ink hover:border-ink"
+        >
+          Đúng
+        </button>
+      )}
       <button
         type="button"
         aria-pressed={unknown}
         onClick={() => onChange({ value: null, decided: true })}
         className={cn(
           'min-h-[44px] rounded-md border px-3 text-sm',
-          unknown ? 'border-pen bg-pen font-semibold text-white' : 'border-rule-strong bg-sheet text-ink hover:bg-paper',
+          unknown ? 'border-pen bg-pen font-semibold text-white' : 'border-rule-strong bg-sheet text-ink hover:border-ink',
         )}
       >
         Chưa rõ

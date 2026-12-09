@@ -53,6 +53,11 @@ for (const [size, viewport] of Object.entries(SIZES)) {
     await page.getByRole('heading', { name: 'Rà dữ kiện máy đã đọc' }).waitFor()
   }
   const choice = (question) => page.getByRole('radiogroup', { name: question })
+  // Keep each value the machine assumed for a fact the text does not state (dashed choice), as a person would.
+  const confirmAssumed = async () => {
+    const guesses = page.locator('label', { hasText: 'máy giả định' })
+    while (await guesses.count()) await guesses.first().click()
+  }
 
   await step('empty', async () => {
     await page.goto(BASE + '/')
@@ -78,7 +83,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
 
   await step('unclear rows', async () => {
     await read(UNCLEAR)
-    await page.getByText(/Còn \d+ câu hỏi cần trả lời/).waitFor()
+    await page.getByText(/Còn \d+ dòng cần trả lời/).waitFor()
     await shot('03-unclear-rows')
   })
 
@@ -90,6 +95,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
     await security.locator('label', { hasText: /^Không$/ }).click()
     await page.getByText(/Đã sửa: Không/).waitFor()
     await shot('05-erased-after')
+    await confirmAssumed()
     await page.getByRole('button', { name: 'Xem kết luận' }).click()
     await page.getByRole('heading', { name: 'Vi phạm', exact: true }).waitFor()
     await shot('06-violation')
@@ -97,6 +103,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
 
   await step('compliant', async () => {
     await read(COMPLIANT)
+    await confirmAssumed()
     const verdict = page.getByRole('button', { name: 'Xem kết luận' })
     if (await verdict.isDisabled()) throw new Error('compliant example still has open questions')
     await verdict.click()
