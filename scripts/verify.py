@@ -277,6 +277,7 @@ def _frontend_e2e(npm: str, fe: Path, password: str) -> None:
     refusals = {
         # Empty, not absent: Next.js would fill an absent variable from a local Frontend/.env* file.
         "refuses to start without BACKEND_URL": _refuses_to_start(npm, fe, {**env, "BACKEND_URL": ""}),
+        "refuses to start without BACKEND_API_KEY": _refuses_to_start(npm, fe, {**env, "BACKEND_API_KEY": ""}),
         "refuses to start with http to a public host": _refuses_to_start(
             npm, fe, {**env, "BACKEND_URL": "http://api.example.com"}
         ),
@@ -326,7 +327,7 @@ def _refuses_to_start(npm: str, fe: Path, env: dict[str, str]) -> bool:
     proc = subprocess.Popen([npm, "start"], cwd=fe, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         output, _ = proc.communicate(timeout=60)
-        return proc.returncode != 0 and b"TrustAgent UI not started: BACKEND_URL" in output
+        return proc.returncode != 0 and b"TrustAgent UI not started: BACKEND_" in output
     except subprocess.TimeoutExpired:
         return False
     finally:

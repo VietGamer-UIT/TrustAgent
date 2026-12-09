@@ -21,6 +21,9 @@ const refused = [
   'http://[2001:4860:4860::8888]',
   'http://[::ffff:8.8.8.8]',
   'http://134744072',
+  'http://wpad',
+  'http://com',
+  'http://bücher',
   'http://0x08080808',
   'ftp://api.example.com',
 ]
