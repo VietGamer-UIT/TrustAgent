@@ -18,9 +18,11 @@ from __future__ import annotations
 import json
 import logging
 import re
-from dataclasses import dataclass
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import date
 from fractions import Fraction
+from typing import TypeVar
 
 from pydantic import BaseModel, Field
 
@@ -37,7 +39,7 @@ from forensics.facts import (
 )
 from forensics.llm import generate_json
 
-from .money import find_amounts, find_counts
+from .money import Amount, find_amounts, find_counts
 
 logger = logging.getLogger(__name__)
 
@@ -327,7 +329,75 @@ _SCOPE_BREAK = frozenset({"mà", "vì", "do", "nên", "rồi", "bị", "đã", "
 AFFIRMED, NEGATED, UNSURE, IGNORED = "affirmed", "negated", "unsure", "ignored"
 
 
+# ── Evidence: where in the text each fact was read ─────────────────────────
+#
+# While extract_with_evidence runs, every reading helper notes the span it looked at (the clause around a
+# keyword, the match of a number pattern) in _PENDING, and each extractor hands those spans to a fact with
+# _fact(name, value). Outside extract_with_evidence nothing is recorded and _fact just returns the value.
+
+Span = tuple[int, int]
+T = TypeVar("T")
+_PENDING: ContextVar[list[Span] | None] = ContextVar("_PENDING", default=None)
+_SHEET: ContextVar[dict[str, list[Span]] | None] = ContextVar("_SHEET", default=None)
+_EVIDENCE_BREAK = re.compile(r"[.;!?\n,]|\b(?:nhưng|tuy nhiên|song)\b")
+_SENTENCE_END = re.compile(r"[.;!?\n]")
+
+
+def _note(text: str, start: int, end: int) -> None:
+    pending = _PENDING.get()
+    if pending is None:
+        return
+    start, end = max(0, start), min(end, len(text))
+    while start < end and text[start].isspace():
+        start += 1
+    while end > start and text[end - 1].isspace():
+        end -= 1
+    if start < end:
+        pending.append((start, end))
+
+
+def _fact(name: str, value: T, *, like: tuple[str, ...] = ()) -> T:
+    """Give the spans read since the last _fact to `name` (plus those of the facts in `like`); return value."""
+    sheet, pending = _SHEET.get(), _PENDING.get()
+    if sheet is not None and pending is not None:
+        spans = sheet.setdefault(name, [])
+        spans.extend(pending)
+        pending.clear()
+        for other in like:
+            spans.extend(sheet.get(other, ()))
+    return value
+
+
+def _claim(name: str, *, like: tuple[str, ...] = ()) -> None:
+    """_fact for a fact whose value is settled later from several readings."""
+    _fact(name, None, like=like)
+
+
+def _search(pattern: str | re.Pattern[str], text: str) -> re.Match[str] | None:
+    """re.search that records the match as evidence."""
+    m = re.search(pattern, text)
+    if m:
+        _note(text, m.start(), m.end())
+    return m
+
+
+def _note_clause(text: str, start: int, end: int, reading: str) -> None:
+    """Record the clause around a keyword; for a negated or unsure reading, up to the end of the sentence,
+    where the word that changed the reading may sit ("có mã hóa, nhưng từ tháng 5 đã tắt")."""
+    lo = start - len(_CLAUSE_BREAK.split(text[max(0, start - 90) : start])[-1])
+    stop = _SENTENCE_END if reading in (NEGATED, UNSURE) else _EVIDENCE_BREAK
+    tail = text[end : end + 160]
+    cut = stop.search(tail)
+    _note(text, lo, end + (cut.start() if cut else len(tail)))
+
+
 def _reading(text: str, start: int, end: int, requirement: bool = True, span: int = 6) -> str:
+    result = _read_mention(text, start, end, requirement, span)
+    _note_clause(text, start, end, result)
+    return result
+
+
+def _read_mention(text: str, start: int, end: int, requirement: bool = True, span: int = 6) -> str:
     """How the mention text[start:end] is used: affirmed, negated, unsure, or ignored.
 
     Requirement facts (a measure in place: "phân quyền", "mã hóa", "kiểm toán") are read strictly: a
@@ -442,7 +512,7 @@ def _mentions(text: str, keywords: list[str] | tuple[str, ...], span: int = 6) -
 
 def _int_after(text: str, *patterns: str) -> int | None:
     for pattern in patterns:
-        m = re.search(pattern, text)
+        m = _search(pattern, text)
         if m:
             return int(next(g for g in m.groups() if g is not None))
     return None
@@ -450,7 +520,10 @@ def _int_after(text: str, *patterns: str) -> int | None:
 
 def _count(text: str) -> int | None:
     counts = find_counts(text)
-    return counts[0].value if counts else None
+    if not counts:
+        return None
+    _note(text, counts[0].start, counts[0].end)
+    return counts[0].value
 
 
 _BIOMETRIC = ("vân tay", "khuôn mặt", "sinh trắc", "biometric", "fingerprint", "mống mắt", "iris", "giọng nói")
@@ -517,9 +590,9 @@ _BREACH = (
 
 def extract_data_protection(text: str) -> DataProtectionFacts:
     """Facts for Decree 356/2025 (personal data protection)."""
-    is_sensitive = _mentions(text, KeywordParser._SENSITIVE_KEYWORDS)
-    is_breach = _mentions(text, _BREACH)
-    count = _count(text)
+    is_sensitive = _fact("is_sensitive_data", _mentions(text, KeywordParser._SENSITIVE_KEYWORDS))
+    is_breach = _fact("is_breach", _mentions(text, _BREACH))
+    count = _fact("sensitive_subjects" if is_sensitive else "basic_subjects", _count(text))
     notice_days = _int_after(
         text,
         r"(?:thông báo|báo cho|báo)[^.\d]{0,40}?(?:sau|trong vòng|trong|mất)\s*(\d+)\s*ngày(?!\s*làm)",
@@ -532,33 +605,41 @@ def extract_data_protection(text: str) -> DataProtectionFacts:
     )
     if notice_hours is None and notice_days is not None:
         notice_hours = notice_days * 24
-    if notice_hours is None and re.search(r"(?:thông báo|báo)\s*ngay", text):
+    if notice_hours is None and _search(r"(?:thông báo|báo)\s*ngay", text):
         notice_hours = 0
-    dossier_days = _int_after(
-        text,
-        r"(?:nộp|gửi|lập)\s+hồ sơ[^.\d]{0,50}?(?:sau|trong vòng|trong|mất)\s*(\d+)\s*ngày",
-        r"(\d+)\s*ngày[^.\d]{0,30}?(?:mới\s*)?(?:nộp|gửi|lập)\s*hồ sơ",
+    notice_hours = _fact("breach_notice_hours", notice_hours if is_breach else None)
+    dossier_days = _fact(
+        "dossier_days",
+        _int_after(
+            text,
+            r"(?:nộp|gửi|lập)\s+hồ sơ[^.\d]{0,50}?(?:sau|trong vòng|trong|mất)\s*(\d+)\s*ngày",
+            r"(\d+)\s*ngày[^.\d]{0,30}?(?:mới\s*)?(?:nộp|gửi|lập)\s*hồ sơ",
+        ),
     )
     return DataProtectionFacts(
         is_sensitive_data=is_sensitive,
-        has_access_control=_stated(
+        has_access_control=_fact(
+            "has_access_control",
             # Not bare "quyền truy cập": "nhân viên khác không có quyền truy cập" describes a restriction.
-            text,
-            ("phân quyền", "kiểm soát truy cập", "giới hạn truy cập", "access control", "rbac"),
+            _stated(text, ("phân quyền", "kiểm soát truy cập", "giới hạn truy cập", "access control", "rbac")),
         ),
-        has_security_measures=_stated(
-            text, ("biện pháp bảo mật", "mã hóa", "mã hoá", "encrypt", "aes", "tls", "tường lửa", "firewall")
+        has_security_measures=_fact(
+            "has_security_measures",
+            _stated(text, ("biện pháp bảo mật", "mã hóa", "mã hoá", "encrypt", "aes", "tls", "tường lửa", "firewall")),
         ),
-        is_cross_border=_cross_border(text, _DP_CROSS_BORDER),
+        is_cross_border=_fact("is_cross_border", _cross_border(text, _DP_CROSS_BORDER)),
         dossier_days=dossier_days,
         basic_subjects=None if is_sensitive else count,
         sensitive_subjects=count if is_sensitive else None,
-        national_security_assessed=_stated(text, ("an ninh quốc gia",)),
+        national_security_assessed=_fact("national_security_assessed", _stated(text, ("an ninh quốc gia",))),
         is_breach=is_breach,
-        breach_location_or_biometric=is_breach and _mentions(text, _BIOMETRIC + _LOCATION),
-        breach_notice_hours=notice_hours if is_breach else None,
-        breach_retention_years=_int_after(
-            text, r"(?:lưu|giữ)[^.\d]{0,30}?(\d+)\s*năm", r"(\d+)\s*năm[^.\d]{0,10}?(?:lưu|giữ)"
+        breach_location_or_biometric=_fact(
+            "breach_location_or_biometric", is_breach and _mentions(text, _BIOMETRIC + _LOCATION)
+        ),
+        breach_notice_hours=notice_hours,
+        breach_retention_years=_fact(
+            "breach_retention_years",
+            _int_after(text, r"(?:lưu|giữ)[^.\d]{0,30}?(\d+)\s*năm", r"(\d+)\s*năm[^.\d]{0,10}?(?:lưu|giữ)"),
         ),
     )
 
@@ -566,11 +647,14 @@ def extract_data_protection(text: str) -> DataProtectionFacts:
 def extract_data_law(text: str) -> DataLawFacts:
     """Facts for Decree 165/2025 (important and core data)."""
     return DataLawFacts(
-        is_cross_border=_cross_border(text, ("nước ngoài", "xuyên biên giới", "ra ngoài lãnh thổ", "cross-border")),
-        is_important_data=_mentions(text, ("dữ liệu quan trọng",)),
-        is_core_data=_mentions(text, ("dữ liệu cốt lõi",)),
-        impact_assessed=_stated(text, ("đánh giá tác động",)),
-        core_result_passed=_stated(text, ("kết quả đánh giá đạt", "đánh giá đạt")),
+        is_cross_border=_fact(
+            "is_cross_border",
+            _cross_border(text, ("nước ngoài", "xuyên biên giới", "ra ngoài lãnh thổ", "cross-border")),
+        ),
+        is_important_data=_fact("is_important_data", _mentions(text, ("dữ liệu quan trọng",))),
+        is_core_data=_fact("is_core_data", _mentions(text, ("dữ liệu cốt lõi",))),
+        impact_assessed=_fact("impact_assessed", _stated(text, ("đánh giá tác động",))),
+        core_result_passed=_fact("core_result_passed", _stated(text, ("kết quả đánh giá đạt", "đánh giá đạt"))),
     )
 
 
@@ -592,6 +676,7 @@ def extract_bond(text: str) -> BondFacts:
     """Facts for Decree 200/2026 (private corporate bonds)."""
     offering = _mentions(text, ("phát hành", "chào bán", "riêng lẻ"))
     public_or_abroad = _mentions(text, ("ra công chúng", "thị trường quốc tế", "ra nước ngoài"))
+    _claim("is_private_offering")
     professional = _stated(text, ("chuyên nghiệp",))
     strategic = _stated(text, ("nhà đầu tư chiến lược",))
     retail = any(
@@ -603,6 +688,8 @@ def extract_bond(text: str) -> BondFacts:
         _reading(text, m.start(), m.end(), requirement=False) in (AFFIRMED, UNSURE)
         for m in _OTHER_BUYERS.finditer(text)
     )
+    _claim("professional_investors_only")
+    _claim("professional_or_strategic_only", like=("professional_investors_only",))
     if retail:
         professional = professional_or_strategic = False
     elif "cá nhân chuyên nghiệp" in text or other_buyers:
@@ -615,19 +702,23 @@ def extract_bond(text: str) -> BondFacts:
     else:
         professional_or_strategic = None
     return BondFacts(
-        is_public_company=_mentions(text, ("công ty đại chúng",)),
-        is_private_offering=offering and not public_or_abroad,
+        is_public_company=_fact("is_public_company", _mentions(text, ("công ty đại chúng",))),
+        is_private_offering=_fact("is_private_offering", offering and not public_or_abroad),
         # "chuyển đổi số" (digital transformation) is not a convertible bond.
-        is_convertible_or_warrant=_mentions(
-            text, ("trái phiếu chuyển đổi", "chuyển đổi thành cổ phiếu", "kèm chứng quyền", "chứng quyền")
+        is_convertible_or_warrant=_fact(
+            "is_convertible_or_warrant",
+            _mentions(text, ("trái phiếu chuyển đổi", "chuyển đổi thành cổ phiếu", "kèm chứng quyền", "chứng quyền")),
         ),
-        has_audited_financials=_stated(text, ("kiểm toán", "audit")),
-        professional_investors_only=professional,
-        professional_or_strategic_only=professional_or_strategic,
-        disclosure_days=_int_after(
-            text,
-            r"công bố[^.\d]{0,50}?(?:sau|trong vòng|trong|mất)\s*(\d+)\s*ngày",
-            r"(\d+)\s*ngày[^.\d]{0,30}?(?:mới\s*)?công bố",
+        has_audited_financials=_fact("has_audited_financials", _stated(text, ("kiểm toán", "audit"))),
+        professional_investors_only=_fact("professional_investors_only", professional),
+        professional_or_strategic_only=_fact("professional_or_strategic_only", professional_or_strategic),
+        disclosure_days=_fact(
+            "disclosure_days",
+            _int_after(
+                text,
+                r"công bố[^.\d]{0,50}?(?:sau|trong vòng|trong|mất)\s*(\d+)\s*ngày",
+                r"(\d+)\s*ngày[^.\d]{0,30}?(?:mới\s*)?công bố",
+            ),
         ),
     )
 
@@ -684,7 +775,7 @@ def extract_tax_mgmt(text: str) -> TaxMgmtFacts:
         ),
     )
     # Dates: "nộp ngày 25/4, hạn là 20/4" is five days late.
-    paid_on, due_on = _PAID_ON.search(text), _DUE_ON.search(text)
+    paid_on, due_on = _search(_PAID_ON, text), _search(_DUE_ON, text)
     if paid_on and due_on and paid_on.start(1) != due_on.start(1):
         delta = _days_after(paid_on, due_on)
         if delta is not None and delta > 0:
@@ -692,24 +783,26 @@ def extract_tax_mgmt(text: str) -> TaxMgmtFacts:
             days_late = days_late if days_late is not None else delta
     # "nộp thuế TNCN cho nhân viên đúng hạn"; filing a return on time ("nộp tờ khai đúng hạn") is not paying.
     on_time = (
-        re.search(r"(?:nộp|đóng)(?![^.,;]{0,40}?(?:tờ khai|hồ sơ))[^.,;]{0,40}?đúng (?:hạn|thời hạn)", text) is not None
+        _search(r"(?:nộp|đóng)(?![^.,;]{0,40}?(?:tờ khai|hồ sơ))[^.,;]{0,40}?đúng (?:hạn|thời hạn)", text) is not None
     )
     # "đúng hạn, ngoại trừ thuế GTGT tháng 5": an exception the text does not settle.
-    if on_time and _TAX_EXCEPTION.search(text):
+    if on_time and _search(_TAX_EXCEPTION, text):
         on_time = False
     # Tax not paid at all ("vẫn chưa nộp", "không nộp thuế"): "đúng hạn" elsewhere in the text says nothing.
-    if re.search(
+    if _search(
         r"\b(?:chưa|không|vẫn chưa|chưa hề)\s+(?:đóng|nộp)\b(?!\s+(?:tờ khai|hồ sơ|chậm|trễ|muộn|sau|quá))", text
     ):
         on_time = False
     # Late wins over on time: "nộp thuế đúng hạn, riêng thuế GTGT tháng 5 nộp trễ" is a late payment.
     if days_late is None and on_time and not late:
         days_late = 0
-    paid_late = True if late else (False if on_time else None)
+    paid_late = _fact("paid_late", True if late else (False if on_time else None))
+    days_late = _fact("days_late", days_late, like=("paid_late",))
     is_payment = _mentions(
         text, ("nộp thuế", "đóng thuế", "chậm nộp", "nộp chậm", "nợ thuế", "tiền thuế", "thời hạn nộp")
     )
-    is_payment = is_payment or late or re.search(r"\bthuế\b[^.,;()]{0,40}\bnộp\b", text) is not None
+    is_payment = is_payment or late or _search(r"\bthuế\b[^.,;()]{0,40}\bnộp\b", text) is not None
+    is_payment = _fact("is_tax_payment", is_payment, like=("paid_late",) if late else ())
     return TaxMgmtFacts(is_tax_payment=is_payment, days_late=days_late, paid_late=paid_late)
 
 
@@ -746,25 +839,32 @@ def extract_tax_register(text: str) -> TaxRegisterFacts:
     else:
         # A licensed or foreign-contractor taxpayer may be registering for the first time without saying so.
         first = None if direct else False
+    first = _fact("is_first_registration", first)
     late = _stated(text, ("trễ hạn", "quá hạn", "chậm đăng ký", "đăng ký muộn", "đăng ký trễ"))
-    if late is None and re.search(r"đăng ký[^.]{0,20}đúng (?:hạn|thời hạn)", text):
+    if late is None and _search(r"đăng ký[^.]{0,20}đúng (?:hạn|thời hạn)", text):
         late = False
+    late = _fact("registration_late", late)
     return TaxRegisterFacts(
-        is_foreign_supplier=_mentions(
-            text,
-            (
-                "nhà cung cấp nước ngoài",
-                "tổ chức nước ngoài",
-                "công ty nước ngoài",
-                "doanh nghiệp nước ngoài",
-                "foreign supplier",
+        is_foreign_supplier=_fact(
+            "is_foreign_supplier",
+            _mentions(
+                text,
+                (
+                    "nhà cung cấp nước ngoài",
+                    "tổ chức nước ngoài",
+                    "công ty nước ngoài",
+                    "doanh nghiệp nước ngoài",
+                    "foreign supplier",
+                ),
             ),
         ),
-        all_revenue_withheld=_withheld_in_full(text),
-        has_registered=_stated(text, ("đăng ký thuế", "mã số thuế", "mst", "đã đăng ký")),
+        all_revenue_withheld=_fact("all_revenue_withheld", _withheld_in_full(text)),
+        has_registered=_fact("has_registered", _stated(text, ("đăng ký thuế", "mã số thuế", "mst", "đã đăng ký"))),
         is_first_registration=first,
-        registration_working_days=_int_after(text, r"(\d+)\s*ngày làm việc"),
-        registration_calendar_days=_int_after(text, r"(?:sau|mất|trong)\s*(\d+)\s*ngày(?!\s*làm)"),
+        registration_working_days=_fact("registration_working_days", _int_after(text, r"(\d+)\s*ngày làm việc")),
+        registration_calendar_days=_fact(
+            "registration_calendar_days", _int_after(text, r"(?:sau|mất|trong)\s*(\d+)\s*ngày(?!\s*làm)")
+        ),
         registration_late=late,
     )
 
@@ -774,12 +874,12 @@ def _withheld_in_full(text: str) -> bool | None:
     withheld = _stated(text, ("khấu trừ, nộp thay", "khấu trừ và nộp thay", "nộp thay"))
     if withheld is False:
         return False
-    if re.search(r"một phần|phần lớn|một số|chưa toàn bộ|không toàn bộ", text) and _mentions(text, ("nộp thay",)):
+    if _search(r"một phần|phần lớn|một số|chưa toàn bộ|không toàn bộ", text) and _mentions(text, ("nộp thay",)):
         return False  # only part of the revenue is withheld (checked before "một phần" makes the reading unsure)
     if withheld is None:
         return None
     # "toàn bộ doanh thu" itself, not "toàn bộ hợp đồng", and not narrowed ("từ quảng cáo", "trừ ...").
-    whole = re.search(r"toàn bộ doanh thu(?:\s+(?:phát sinh\s+)?tại việt nam)?", text)
+    whole = _search(r"toàn bộ doanh thu(?:\s+(?:phát sinh\s+)?tại việt nam)?", text)
     if (
         whole is None
         or re.match(r"\s+từ\b", text[whole.end() :])
@@ -815,6 +915,34 @@ def _before_turn(text: str, lo: int, hi: int) -> int:
     if turn and not re.search(r"tái phạm|phạt", text[turn.end() : hi]):
         return turn.start()
     return hi
+
+
+def _contract_evidence(
+    text: str,
+    value_amt: Amount | None,
+    breached_anchor: re.Match[str] | None,
+    breached_amt: Amount | None,
+    clauses: list[Span],
+) -> None:
+    """Evidence for the contract facts: the amounts picked, and every penalty clause read (with its figures and any
+    repeating rate), or the negated penalty mentions when no clause counted."""
+    _claim("breached_value_vnd")  # "toàn bộ hợp đồng", if that is how the breached part was read
+    if breached_anchor:
+        _note(text, breached_anchor.start(), breached_amt.end if breached_amt else breached_anchor.end())
+    _claim("breached_value_vnd")
+    if value_amt:
+        _note(text, value_amt.start, value_amt.end)
+    _claim("contract_value_vnd")
+    for lo, hi in clauses:
+        _note(text, lo - len("phạt"), hi)
+    if not clauses:
+        for m in re.finditer("phạt", text):
+            _note(text, max(0, m.start() - 30), m.end())
+    _claim("penalty_vnd")
+    # The clauses speak to the percentage facts only when they hold a percentage.
+    if any(_PERCENT_RE.search(text, lo, hi) for lo, hi in clauses):
+        _claim("penalty_percent_of_breached", like=("penalty_vnd",))
+        _claim("penalty_percent_of_contract", like=("penalty_vnd",))
 
 
 def extract_contract_penalty(text: str) -> ContractPenaltyFacts:
@@ -887,11 +1015,12 @@ def extract_contract_penalty(text: str) -> ContractPenaltyFacts:
 
     value = value_amt.vnd if value_amt else None
     breached = breached_amt.vnd if breached_amt else None
-    if breached is None and value is not None and re.search(r"toàn bộ (?:hợp đồng|nghĩa vụ)", text):
+    if breached is None and value is not None and _search(r"toàn bộ (?:hợp đồng|nghĩa vụ)", text):
         breached = value
     penalty = max((a.vnd for a in penalty_amounts), default=None)
     if penalty is None and not pct_breached and not pct_contract and "phạt" in text and not windows:
         penalty = 0  # every penalty mention is negated: "không phạt", "không có điều khoản phạt"
+    _contract_evidence(text, value_amt, breached_anchor, breached_amt, clauses)
     return ContractPenaltyFacts(
         contract_value_vnd=value,
         breached_value_vnd=breached,
@@ -914,6 +1043,24 @@ _EXTRACTORS = {
 # ── Parser front door ──────────────────────────────────────────────────────
 
 
+def extract_with_evidence(scenario: ScenarioType, lowered: str) -> tuple[BaseModel, dict[str, tuple[Span, ...]]]:
+    """The scenario's facts, and for each fact the spans of `lowered` it was read from (empty if none)."""
+    sheet: dict[str, list[Span]] = {}
+    sheet_token, pending_token = _SHEET.set(sheet), _PENDING.set([])
+    try:
+        facts = _EXTRACTORS[scenario](lowered)
+    finally:
+        _SHEET.reset(sheet_token)
+        _PENDING.reset(pending_token)
+    return facts, {name: tuple(sorted(set(sheet.get(name, ())))) for name in type(facts).model_fields}
+
+
+def lower_keeping_offsets(text: str) -> str:
+    """text.lower(), except characters whose lower case is longer, so every offset still points at the same
+    character of the original text ("İ".lower() is two code points)."""
+    return "".join(low if len(low := c.lower()) == 1 else c for c in text)
+
+
 @dataclass(frozen=True)
 class ParseOutcome:
     scenario: ScenarioType
@@ -922,6 +1069,10 @@ class ParseOutcome:
     llm_confidence: float | None = None
     # In LLM mode, the keyword parser's own facts: an LLM-only fact may not turn a result compliant.
     keyword_facts: BaseModel | None = None
+    # Fact -> spans of the text the keyword parser read it from.
+    evidence: dict[str, tuple[Span, ...]] = field(default_factory=dict)
+    # Fact -> where the LLM's quote for it sits in the text, None when the quote is not in the text verbatim.
+    llm_quotes: dict[str, Span | None] = field(default_factory=dict)
 
 
 class _LLMAnswer(BaseModel):
@@ -935,13 +1086,15 @@ class _Proposal:
     scenario: ScenarioType
     facts: BaseModel | None
     confidence: float
+    quotes: dict[str, Span | None] = field(default_factory=dict)
 
 
 _KEYWORD = KeywordParser()
 
 _LLM_SYSTEM = (
     "Bạn trích xuất dữ kiện từ mô tả hoạt động doanh nghiệp. KHÔNG kết luận tuân thủ hay vi phạm. "
-    "Chỉ điền trường khi câu nói rõ; không chắc thì để null. Chỉ trả về một JSON object."
+    "Chỉ điền trường khi câu nói rõ; không chắc thì để null. Mỗi trường đã điền kèm đoạn trích nguyên văn "
+    "từ mô tả làm bằng chứng. Chỉ trả về một JSON object."
 )
 
 
@@ -955,10 +1108,26 @@ def _llm_prompt(text: str) -> str:
             f"Chọn scenario_type trong: {', '.join([*schemas, 'unknown'])}.",
             "Trường dữ kiện theo từng scenario (tên: ý nghĩa):",
             json.dumps(schemas, ensure_ascii=False),
-            'Trả về: {"scenario_type": "...", "facts": {...}, "confidence": 0.0-1.0}',
+            'Trả về: {"scenario_type": "...", "facts": {"<tên trường>": {"value": ..., "quote": "<trích nguyên văn>"}},'
+            ' "confidence": 0.0-1.0}',
             f"Mô tả: {json.dumps(text, ensure_ascii=False)}",
         ]
     )
+
+
+def _split_answer(facts: dict, text: str) -> tuple[dict, dict[str, Span | None]]:
+    """Values and quote spans from {"field": {"value": v, "quote": q}}; a bare value has no quote. A quote that is
+    not in the text verbatim is no evidence."""
+    values: dict = {}
+    quotes: dict[str, Span | None] = {}
+    for name, item in facts.items():
+        if isinstance(item, dict) and set(item) <= {"value", "quote"} and "value" in item:
+            values[name], quote = item["value"], item.get("quote")
+        else:
+            values[name], quote = item, None
+        at = text.find(quote) if isinstance(quote, str) and quote.strip() else -1
+        quotes[name] = (at, at + len(quote)) if at >= 0 else None
+    return values, quotes
 
 
 class SemanticParser:
@@ -970,7 +1139,7 @@ class SemanticParser:
         proposal = self._propose(text) if self._settings.llm_enabled else None
         if proposal is None:
             return parse_keyword(text)
-        lowered = text.lower()
+        lowered = lower_keeping_offsets(text)
         scenarios = _KEYWORD.detect_scenarios(lowered)
         if proposal.scenario != ScenarioType.UNKNOWN and proposal.scenario not in scenarios:
             scenarios = [s for s in scenarios if s != ScenarioType.UNKNOWN] + [proposal.scenario]
@@ -979,9 +1148,11 @@ class SemanticParser:
             if scenario == ScenarioType.UNKNOWN:
                 outcomes.append(ParseOutcome(scenario, None, "llm", proposal.confidence))
                 continue
-            keyword_facts = _EXTRACTORS[scenario](lowered)
-            facts = _merge(keyword_facts, proposal.facts) if scenario == proposal.scenario else keyword_facts
-            outcomes.append(ParseOutcome(scenario, facts, "llm", proposal.confidence, keyword_facts))
+            keyword_facts, evidence = extract_with_evidence(scenario, lowered)
+            own = scenario == proposal.scenario
+            facts = _merge(keyword_facts, proposal.facts) if own else keyword_facts
+            quotes = proposal.quotes if own else {}
+            outcomes.append(ParseOutcome(scenario, facts, "llm", proposal.confidence, keyword_facts, evidence, quotes))
         return outcomes
 
     def _propose(self, text: str) -> _Proposal | None:
@@ -990,15 +1161,16 @@ class SemanticParser:
             answer = _LLMAnswer.model_validate(
                 generate_json(_llm_prompt(text), self._settings, system_instruction=_LLM_SYSTEM)
             )
+            values, quotes = _split_answer(answer.facts, text)
             facts = (
                 None
                 if answer.scenario_type == ScenarioType.UNKNOWN
-                else FACT_MODELS[answer.scenario_type].model_validate(answer.facts)  # unknown fields raise
+                else FACT_MODELS[answer.scenario_type].model_validate(values)  # unknown fields raise
             )
         except Exception as exc:  # noqa: BLE001 - any doubt about the model's output means keyword mode
             logger.warning("LLM extraction failed (%s); using keyword parser", type(exc).__name__)
             return None
-        return _Proposal(answer.scenario_type, facts, answer.confidence)
+        return _Proposal(answer.scenario_type, facts, answer.confidence, quotes)
 
 
 def _merge(keyword: BaseModel, proposal: BaseModel | None) -> BaseModel:
@@ -1017,9 +1189,12 @@ def _merge(keyword: BaseModel, proposal: BaseModel | None) -> BaseModel:
 
 
 def parse_keyword(text: str) -> list[ParseOutcome]:
-    lowered = text.lower()
+    lowered = lower_keeping_offsets(text)
     outcomes = []
     for scenario in _KEYWORD.detect_scenarios(lowered):
-        extract = _EXTRACTORS.get(scenario)
-        outcomes.append(ParseOutcome(scenario, extract(lowered) if extract else None, "keyword"))
+        if scenario not in _EXTRACTORS:
+            outcomes.append(ParseOutcome(scenario, None, "keyword"))
+            continue
+        facts, evidence = extract_with_evidence(scenario, lowered)
+        outcomes.append(ParseOutcome(scenario, facts, "keyword", evidence=evidence))
     return outcomes
