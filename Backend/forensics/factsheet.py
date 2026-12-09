@@ -132,7 +132,8 @@ def summary(stored: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def confirm(stored: list[dict[str, Any]], submitted: dict[str, dict[str, Any]]) -> dict[ScenarioType, BaseModel]:
     """Validate the confirmed facts against the stored sheet: exactly its scenarios, every fact in play present
-    (null = not known), values of the declared type (strict: no "yes" for a boolean, no 1 for True)."""
+    (null = not known), values of the declared type (strict: no "yes" for a boolean, no 1 for True). A fact no rule
+    reads may be left out; it keeps the machine's value, so it is neither judged nor logged as a change."""
     expected = [r["scenario"] for r in stored]
     if set(submitted) != set(expected):
         raise ConfirmationError(
@@ -145,7 +146,8 @@ def confirm(stored: list[dict[str, Any]], submitted: dict[str, dict[str, Any]]) 
         if missing:
             raise ConfirmationError(f"Chưa xác nhận: {'; '.join(missing)}. Gửi null nếu chưa rõ.")
         try:
-            confirmed[scenario] = FACT_MODELS[scenario].model_validate(values, strict=True)
+            kept = {f["name"]: f["value"] for f in reading["facts"] if not f["used_by_rules"]}
+            confirmed[scenario] = FACT_MODELS[scenario].model_validate(kept | values, strict=True)
         except ValidationError as exc:
             fields = sorted({str(e["loc"][0]) for e in exc.errors() if e["loc"]})
             raise ConfirmationError(f"Giá trị không hợp lệ ({reading['scenario']}): {', '.join(fields)}.") from None

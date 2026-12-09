@@ -23,6 +23,7 @@ from typing import Any
 
 from pydantic import BaseModel
 from z3 import And, Bool, BoolRef, BoolVal, Implies, Not, Real, Solver, sat, unsat
+from z3.z3util import get_vars
 
 from forensics.facts import FACT_MODELS, ScenarioType
 
@@ -219,4 +220,23 @@ def facts_in_play(evaluation: Evaluation) -> frozenset[str]:
     in_play = {name for r in evaluation.results if r.outcome != Outcome.NOT_APPLICABLE for name in r.depends_on}
     if not evaluation.results:  # contradictory or timed out: every fact may matter
         in_play = set(FACT_MODELS[evaluation.scenario].model_fields)
-    return frozenset(in_play | trigger_facts(evaluation.scenario))
+    in_play |= trigger_facts(evaluation.scenario)
+    # An axiom ties facts together (a percentage of the contract fixes the penalty amount), so a fact linked to
+    # one in play decides the verdict too.
+    links = _axiom_links(evaluation.scenario)
+    grown = True
+    while grown:
+        grown = False
+        for linked in links:
+            if linked & in_play and not linked <= in_play:
+                in_play |= linked
+                grown = True
+    return frozenset(in_play)
+
+
+@cache
+def _axiom_links(scenario: ScenarioType) -> tuple[frozenset[str], ...]:
+    """The facts each axiom of the scenario reads."""
+    with Z3_LOCK:
+        axioms = RULES[scenario].axioms(_variables(FACT_MODELS[scenario]))
+        return tuple(frozenset(str(var) for var in get_vars(axiom)) for axiom in axioms)
