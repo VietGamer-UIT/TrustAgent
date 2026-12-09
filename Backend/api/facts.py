@@ -44,7 +44,16 @@ async def extract(
     )
 
 
-@router.post("/verify", response_model=VerifiedResult, summary="Kết luận trên dữ kiện đã xác nhận và lưu audit log")
+@router.post(
+    "/verify",
+    response_model=VerifiedResult,
+    summary="Kết luận trên dữ kiện đã xác nhận và lưu audit log",
+    responses={
+        404: {"description": "Bản trích xuất không tồn tại, đã hết hạn hoặc thuộc tenant khác"},
+        409: {"description": "Bản trích xuất đã được xác nhận một lần"},
+        422: {"description": "Thiếu dữ kiện có used_by_rules, sai lĩnh vực hoặc sai kiểu; detail là chuỗi tiếng Việt"},
+    },
+)
 async def verify(
     body: VerifyFactsRequest,
     request: Request,
