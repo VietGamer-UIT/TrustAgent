@@ -216,7 +216,7 @@ def test_readmes_state_the_real_rule_count_and_accuracy_gate():
 
 
 # A *.onrender.com name is first come, first served: once a service is deleted, someone else can take it.
-_FIXED_RENDER_HOST = re.compile(r"\b[a-z0-9][a-z0-9-]*\.onrender\.com\b")
+_FIXED_RENDER_HOST = re.compile(r"\b[a-z0-9][a-z0-9-]*\.onrender\.com\b", re.IGNORECASE)
 
 
 def test_no_fixed_render_host_is_written_into_the_repo():

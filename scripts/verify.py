@@ -240,6 +240,9 @@ def step_frontend() -> None:
     env = {**os.environ, **sentinels, "BACKEND_URL": "http://127.0.0.1:9", "BASIC_AUTH_USER": "verify"}
     ok = run([npm, "ci", "--no-audit", "--no-fund"], cwd=fe) == 0 and run([npm, "run", "build"], cwd=fe, env=env) == 0
     record("frontend build", "PASS" if ok else "FAIL")
+    node = shutil.which("node") or "node"
+    units = run([node, "--no-warnings", "--experimental-strip-types", "scripts/check-backend-url.mjs"], cwd=fe)
+    record("frontend unit checks", "PASS" if units == 0 else "FAIL")
     if not ok:
         record("client bundle has no secrets", "FAIL", "build failed, nothing to scan")
         return
@@ -319,10 +322,11 @@ def _frontend_e2e(npm: str, fe: Path, password: str) -> None:
 
 
 def _refuses_to_start(npm: str, fe: Path, env: dict[str, str]) -> bool:
-    """True when `next start` exits with an error on its own instead of serving."""
-    proc = subprocess.Popen([npm, "start"], cwd=fe, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    """True when `next start` stops on its own with the BACKEND_URL refusal, instead of serving."""
+    proc = subprocess.Popen([npm, "start"], cwd=fe, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
-        return proc.wait(timeout=60) != 0
+        output, _ = proc.communicate(timeout=60)
+        return proc.returncode != 0 and b"TrustAgent UI not started: BACKEND_URL" in output
     except subprocess.TimeoutExpired:
         return False
     finally:
