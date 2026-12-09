@@ -18,6 +18,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from enum import StrEnum
+from functools import cache
 from typing import Any
 
 from pydantic import BaseModel
@@ -198,3 +199,24 @@ def _decide(check: Check, variables: dict[str, Any], known: dict[str, Any], prov
         applied = prover.entails(trigger)
         return CheckResult(check, Outcome.SATISFIED if applied else Outcome.NOT_APPLICABLE, reads)
     return CheckResult(check, Outcome.UNDETERMINED, reads, tuple(n for n in reads if n not in known))
+
+
+@cache
+def trigger_facts(scenario: ScenarioType) -> frozenset[str]:
+    """The facts that decide whether a check of the scenario applies at all."""
+    rules = RULES[scenario]
+    with Z3_LOCK:
+        v = _Recorder(_variables(FACT_MODELS[scenario]))
+        for check in rules.checks:
+            check.trigger(v)
+    return frozenset(v.touched)
+
+
+def facts_in_play(evaluation: Evaluation) -> frozenset[str]:
+    """Facts that matter for this text: the triggers, and every fact a check that may apply reads."""
+    if evaluation.scenario == ScenarioType.UNKNOWN:
+        return frozenset()
+    in_play = {name for r in evaluation.results if r.outcome != Outcome.NOT_APPLICABLE for name in r.depends_on}
+    if not evaluation.results:  # contradictory or timed out: every fact may matter
+        in_play = set(FACT_MODELS[evaluation.scenario].model_fields)
+    return frozenset(in_play | trigger_facts(evaluation.scenario))

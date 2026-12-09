@@ -2,6 +2,13 @@
 
 A text can name several scenarios (a contract that also processes biometric data). Each is judged on its
 own; the overall status is the worst of the scenarios whose rules actually apply.
+
+Three ways in:
+  - extract(text) + decide(confirmed facts): the two-step flow. The machine proposes a fact sheet with evidence,
+    a person confirms or corrects it, and only then may Z3 call a text compliant.
+  - one_step(text): for clients that send one request. Its verdict rests on facts nobody confirmed, so it never
+    says compliant: a text with no violation found is NEEDS_CONFIRMATION.
+  - run(text): Z3's verdict on the machine-read facts, unchanged; the evaluation measures this.
 """
 
 from __future__ import annotations
@@ -11,9 +18,12 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from pydantic import BaseModel
+
 from forensics.config import Settings
-from forensics.facts import fact_question
-from forensics.report import Section, explain
+from forensics.facts import ScenarioType, fact_question
+from forensics.factsheet import ScenarioReading, read_scenario
+from forensics.report import NEEDS_CONFIRMATION, Section, explain
 from forensics.rules.engine import Evaluation, Outcome, Status, evaluate
 from forensics.semantic.parser import ParseOutcome, SemanticParser
 
@@ -36,6 +46,16 @@ class AuditOutcome:
     @property
     def is_compliant(self) -> bool:
         return self.status == Status.COMPLIANT
+
+
+@dataclass(frozen=True)
+class Extraction:
+    """What the machine read from one (redacted) text, before anyone confirmed it."""
+
+    text: str
+    extraction_mode: str
+    parsed: tuple[ParseOutcome, ...]
+    readings: tuple[ScenarioReading, ...]
 
 
 def _applies(evaluation: Evaluation) -> bool:
@@ -73,15 +93,40 @@ class AuditPipeline:
         known = facts.model_dump(exclude_none=True) if facts is not None else {}
         return Section(evaluation, known, unconfirmed)
 
+    def extract(self, text: str) -> Extraction:
+        """The fact sheet for every scenario the text names (none when it is out of scope)."""
+        parsed = tuple(self._parser.parse(text))
+        deadline = time.monotonic() + self._timeout_ms / 1000
+        readings = tuple(
+            read_scenario(p, text, evaluate(p.scenario, p.facts, _left_ms(deadline)))
+            for p in parsed
+            if p.facts is not None
+        )
+        return Extraction(text, parsed[0].extraction_mode, parsed, readings)
+
+    def decide(self, confirmed: dict[ScenarioType, BaseModel], extraction_mode: str) -> AuditOutcome:
+        """Z3's verdict on facts a person confirmed; the only verdict that may be compliant."""
+        parsed = [ParseOutcome(scenario, facts, extraction_mode) for scenario, facts in confirmed.items()]
+        return self._verdict(parsed or [ParseOutcome(ScenarioType.UNKNOWN, None, extraction_mode)], time.perf_counter())
+
+    def one_step(self, text: str) -> tuple[Extraction, AuditOutcome]:
+        """Fact sheet and verdict in one call. Nobody confirmed the facts, so compliant becomes NEEDS_CONFIRMATION."""
+        started = time.perf_counter()
+        extraction = self.extract(text)
+        return extraction, self._verdict(list(extraction.parsed), started, machine_read=True)
+
     def run(self, text: str) -> AuditOutcome:
         started = time.perf_counter()
-        parsed = self._parser.parse(text)
+        return self._verdict(self._parser.parse(text), started)
+
+    def _verdict(self, parsed: list[ParseOutcome], started: float, *, machine_read: bool = False) -> AuditOutcome:
         # One solver budget for the whole request, however many scenarios it names.
         deadline = time.monotonic() + self._timeout_ms / 1000
         judged = [self._judge(p, deadline) for p in parsed]
         sections = [s for s in judged if _applies(s.evaluation)] or judged[:1]
         status = min((s.evaluation.status for s in sections), key=_SEVERITY.index)
         deciding = next(s for s in sections if s.evaluation.status == status)
+        unconfirmed = machine_read and status == Status.COMPLIANT
 
         confidence = min(s.evaluation.coverage(set(s.facts)) if s.evaluation.results else 1.0 for s in sections)
         llm_confidence = [p.llm_confidence for p in parsed if p.llm_confidence is not None]
@@ -93,7 +138,7 @@ class AuditPipeline:
         }
         outcome = AuditOutcome(
             scenario=deciding.evaluation.scenario.value,
-            status=status.value,
+            status=NEEDS_CONFIRMATION if unconfirmed else status.value,
             violations=[
                 {
                     "rule": r.check.id,
@@ -105,7 +150,7 @@ class AuditPipeline:
                 for r in s.evaluation.violations
             ],
             missing_facts=[{"fact": f, "question": q} for f, q in missing],
-            explanation=explain(sections, status),
+            explanation=explain(sections, status, machine_read=machine_read),
             extraction_mode=parsed[0].extraction_mode,
             confidence=round(confidence, 2),
         )
