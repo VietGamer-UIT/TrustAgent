@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 
 from forensics.semantic.money import quantity_spans
+from forensics.semantic.parser import COUNTRIES
 
 _SEP = r"[\s.\-–]?"
 # An identifier never starts inside a longer number ("1.000.000.000.000" holds no CCCD).
@@ -22,7 +23,18 @@ ACCOUNT = "[ACCOUNT]"
 ID_CARD = "[ID]"
 PHONE = "[PHONE]"
 CARD = "[CARD]"
-PLACEHOLDERS = (EMAIL, ACCOUNT, ID_CARD, PHONE, CARD)
+NAME = "[NAME]"
+PLACEHOLDERS = (EMAIL, ACCOUNT, ID_CARD, PHONE, CARD, NAME)
+
+# A person's name after an explicit label ("Ông Nguyễn Văn A", "khách hàng Trần Thị B", "Họ và tên: Lê C"): one to
+# four capitalised words. Country names stay ("khách hàng Hàn Quốc", "sang Anh"): the cross-border rules read them.
+_UPPER = "".join(c for c in map(chr, range(0x41, 0x1F00)) if c.isupper() and c.isalpha())
+_LOWER = "".join(c for c in map(chr, range(0x61, 0x1F00)) if c.islower() and c.isalpha())
+_NAME_WORD = rf"[{_UPPER}][{_LOWER}]*"
+_NAME_LABEL = re.compile(
+    rf"\b((?:[Bb]à|[Ôô]ng|[Aa]nh|[Cc]hị|[Kk]hách hàng|[Hh]ọ(?: và)? tên)\s*:?\s+)"
+    rf"(?!(?i:{COUNTRIES}|việt nam|quốc)\b)({_NAME_WORD}(?:\s+{_NAME_WORD}){{0,3}})\b"
+)
 
 _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+"), EMAIL),
@@ -107,4 +119,5 @@ def redact_pii(text: str) -> str:
     while (redacted := _redact_once(masked)) != masked:
         masked = redacted
     masked = _LONG_NUMBER.sub(_long_number, masked)
+    masked = _NAME_LABEL.sub(rf"\g<1>{NAME}", masked)
     return _MASK.sub(lambda m: kept[ord(m.group(1)) - _MASK_BASE], masked)

@@ -544,7 +544,7 @@ _DP_CROSS_BORDER = (
 # "sang Mỹ hằng ngày"). A country name followed by a syllable that makes it a Vietnamese word or place is
 # not a country: "mỹ phẩm", "Mỹ Đình", "Lào Cai", "Đức Trọng", "pháp luật", "nhật ký". "Anh" and "Nga" are
 # common personal names, so only their long forms count.
-_COUNTRIES = (
+COUNTRIES = (
     "mỹ|hoa kỳ|trung quốc|nhật bản|nhật|hàn quốc|singapore|ấn độ|thái lan|malaysia|indonesia|philippines|úc|"
     "châu âu|eu|vương quốc anh|nước anh|pháp|đức|hà lan|ireland|thụy sĩ|liên bang nga|nước nga|canada|"
     "hồng kông|đài loan|campuchia|lào"
@@ -555,7 +555,7 @@ _NOT_A_COUNTRY_AFTER = (
 )
 _FOREIGN_PLACE = re.compile(
     rf"\b(?:ở|tại|sang|qua|đến|tới|cho|của|đặt ở|đặt tại|đối tác|công ty|máy chủ|server|data center|"
-    rf"trung tâm dữ liệu)\s+(?:đối tác\s+|công ty\s+|máy chủ\s+)?(?:{_COUNTRIES})\b(?!\s+(?:{_NOT_A_COUNTRY_AFTER})\b)"
+    rf"trung tâm dữ liệu)\s+(?:đối tác\s+|công ty\s+|máy chủ\s+)?(?:{COUNTRIES})\b(?!\s+(?:{_NOT_A_COUNTRY_AFTER})\b)"
 )
 
 
