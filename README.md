@@ -109,7 +109,7 @@ The full API reference is [docs/API.md](docs/API.md), generated from the OpenAPI
 
 (a) is what a one-step answer would get, and the unusual set shows why one-step answers are never `compliant`. (c) checks the rules themselves: with correct facts every case gets its expected verdict. For the unusual set the evaluation also checks the step in between: in all 28 cases, every row the misleading words can affect shows those words as its evidence, and correcting the misread rows gives the expected verdict (28/28). `scripts/verify.py` fails if any of these numbers drops.
 
-Per area, (a) on the golden set:
+In the default keyword mode, 47 of 50 are correct on (a) (0.94), and CI fails if that drops below 0.94. Per area:
 
 | Area | Correct |
 | --- | --- |

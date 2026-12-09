@@ -76,7 +76,7 @@ Tôi tự viết 50 ca thử trong `tests/fixtures/golden_cases.jsonl`, mỗi ca
 
 | | Bộ chuẩn (50) | Bộ cách viết lạ (28) |
 | --- | --- | --- |
-| (a) kết luận trên dữ kiện máy đọc, không có người xác nhận | 47/50 | 4/28 |
+| (a) kết luận trên dữ kiện máy đọc, không có người xác nhận | 47/50 ca (0,94) | 4/28 |
 | (b) dữ kiện đọc khớp `gold_facts` | 302/316 (0,956) | 188/215 (0,874) |
 | (c) kết luận khi dữ kiện xác nhận là đúng (`gold_facts`) | 50/50 | 28/28 |
 
