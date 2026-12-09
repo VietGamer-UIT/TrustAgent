@@ -92,3 +92,60 @@ def test_plain_compliant_texts_stay_compliant(pipeline, text):
 )
 def test_account_card_and_other_identifiers_are_redacted(text, secret):
     assert secret not in redact_pii(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Doanh nghiệp nộp thuế GTGT mỗi quý đều đúng hạn.",
+        "Doanh nghiệp nộp thuế GTGT quý 2 đúng hạn, đã trừ thuế đầu vào.",
+        "Hợp đồng mua bán trị giá 1 tỷ, phạt 5% giá trị phần nghĩa vụ bị vi phạm, trừ trường hợp bất khả kháng.",
+        BIO + "dữ liệu được mã hóa AES và hủy sau 2 năm, có phân quyền truy cập.",
+        PENALTY + "8% giá trị phần nghĩa vụ bị vi phạm, giao hàng mỗi tháng một lần.",
+        BOND + ", công bố kết quả sau 5 ngày. Mỗi trái phiếu mệnh giá 100 triệu.",
+        BIO + "dữ liệu được mã hóa AES, có phân quyền truy cập. Chúng tôi tôn trọng quyền riêng tư của khách hàng.",
+        # Paid five days early across the new year.
+        "Doanh nghiệp nộp thuế GTGT quý 2 đúng hạn, nộp ngày 28/12, hạn là 2/1.",
+    ],
+)
+def test_ordinary_words_do_not_cost_a_compliant_verdict(pipeline, text):
+    assert pipeline.run(redact_pii(text)).status == "compliant"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Công ty nộp thuế đúng hạn. Thuế tháng 12 nộp ngày 2/1/2027, hạn là 20/12/2026.",
+        "Công ty nộp thuế. Hạn nộp thuế TNCN là 20/4, công ty nộp ngày 25/4.",
+        "Công ty nộp thuế TNCN nộp 25/4, hạn 20/4.",
+        "Công ty nộp thuế TNCN nộp ngày 25 tháng 4, hạn là ngày 20 tháng 4.",
+    ],
+)
+def test_late_payment_dates_in_common_forms(pipeline, text):
+    assert pipeline.run(text).status == "violation"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        PENALTY + "0,5% giá trị phần nghĩa vụ bị vi phạm cho từng ngày chậm.",
+        PENALTY + "0,5% giá trị phần nghĩa vụ bị vi phạm theo ngày.",
+        PENALTY + "0,5% giá trị phần nghĩa vụ bị vi phạm, tính theo từng ngày chậm.",
+    ],
+)
+def test_more_repeating_rates(pipeline, text):
+    assert pipeline.run(text).status != "compliant"
+
+
+@pytest.mark.parametrize(
+    ("text", "secret"),
+    [
+        ("số hộ chiếu là C1234567", "C1234567"),
+        ("hộ chiếu Việt Nam C1234567", "C1234567"),
+        ("passport no. C1234567", "C1234567"),
+        ("tài khoản ngân hàng ACB của tôi là 12345678", "12345678"),
+        ("số tài khoản ngân hàng Vietinbank của công ty là 12345678", "12345678"),
+    ],
+)
+def test_identifiers_with_words_before_them(text, secret):
+    assert secret not in redact_pii(text)
