@@ -376,11 +376,21 @@ def _frontend_e2e_against(npm: str, fe: Path, password: str, api: str, key: str)
 
 
 def _ui_in_browser(fe: Path, base: str, password: str) -> bool:
-    """Drive the React page itself (Playwright): what it sends and when it lets a verdict through."""
+    """Drive the React page itself (Playwright): when it lets a verdict through and what the verdict shows."""
     env = {**os.environ, "UI_BASE": base, "UI_USER": "verify", "UI_PASSWORD": password}
-    run = subprocess.run(
-        ["node", "scripts/ui-e2e.mjs"], cwd=fe, env=env, capture_output=True, text=True, encoding="utf-8"
-    )
+    try:
+        run = subprocess.run(
+            ["node", "scripts/ui-e2e.mjs"],
+            cwd=fe,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=600,
+        )
+    except subprocess.TimeoutExpired:
+        print("    ui-e2e: no result within 10 minutes")
+        return False
     for line in (run.stdout + run.stderr).splitlines():
         if line.startswith(("FAIL", "no browser", "Error")):
             print("    ui-e2e: " + line.encode("ascii", "backslashreplace").decode())  # any console encoding

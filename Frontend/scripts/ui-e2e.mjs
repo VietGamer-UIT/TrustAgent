@@ -117,6 +117,29 @@ await check('a question a flipped answer opens can be answered after "Sửa dữ
   expect(!still.includes('Đã đăng ký thuế chưa'), 'the answered question is asked again')
 })
 
+await check('answers settled for one description never carry into another after a failed read', async () => {
+  await read(ERASED)
+  await confirmTheRest()
+  await verdictButton().click()
+  await verdictText()
+  await page.getByRole('button', { name: 'Kiểm tra mô tả khác' }).click()
+  await page
+    .getByLabel('Mô tả hành vi hoặc giao dịch')
+    .fill('Hệ thống chấm công lưu vân tay 2.000 nhân viên, chưa mã hóa, chưa phân quyền truy cập, không chuyển ra nước ngoài.')
+  let failed = false
+  await page.route('**/api/v1/facts/extract', (route) => {
+    if (failed) return route.continue()
+    failed = true
+    return route.fulfill({ status: 503, contentType: 'application/json', body: '{"detail":"Tạm thời không phục vụ được."}' })
+  })
+  await page.getByRole('button', { name: 'Đọc dữ kiện' }).click()
+  await page.getByRole('alert').filter({ hasText: 'Chưa thực hiện được' }).waitFor()
+  await page.getByRole('button', { name: 'Thử lại' }).click()
+  await page.getByRole('heading', { name: 'Rà dữ kiện máy đã đọc' }).waitFor()
+  await page.unroute('**/api/v1/facts/extract')
+  expect(await verdictButton().isDisabled(), 'the new description is ready for a verdict with nothing confirmed')
+})
+
 await browser.close()
 if (failures.length) {
   console.log(`${failures.length} UI check(s) failed`)
