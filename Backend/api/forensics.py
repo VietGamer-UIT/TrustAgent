@@ -7,8 +7,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
-from api.deps import get_pipeline, get_repo, run_and_record, to_result
-from api.schemas import AuditListResponse, AuditRecord, AuditResult, Status, VerifyRequest
+from api.deps import get_pipeline, get_repo, one_step
+from api.schemas import AnyStatus, AuditListResponse, AuditRecord, AuditResult, VerifyRequest
 from forensics.database.repository import AuditRepository
 from forensics.pipeline import AuditPipeline
 
@@ -22,8 +22,7 @@ async def verify(
     pipeline: Annotated[AuditPipeline, Depends(get_pipeline)],
     repo: Annotated[AuditRepository, Depends(get_repo)],
 ) -> AuditResult:
-    audit_id, outcome = await run_and_record(request, body.user_input, pipeline, repo)
-    return to_result(audit_id, outcome)
+    return await one_step(request, body.user_input, pipeline, repo)
 
 
 @router.get("/audit/{audit_id}", response_model=AuditRecord, summary="Xem một bản ghi audit")
@@ -40,7 +39,7 @@ async def list_audits(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     scenario_type: str | None = Query(default=None),
-    status_filter: Annotated[Status | None, Query(alias="status")] = None,
+    status_filter: Annotated[AnyStatus | None, Query(alias="status")] = None,
 ) -> AuditListResponse:
     records, total = await repo.list_recent(
         limit=limit, offset=offset, scenario_type=scenario_type, status=status_filter

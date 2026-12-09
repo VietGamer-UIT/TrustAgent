@@ -50,6 +50,12 @@ class Settings(BaseSettings):
     max_request_bytes: int = 64 * 1024
     upload_max_bytes: int = 1024 * 1024  # e-invoice XML files are tens of KB
     rate_limit_per_minute: int = 60
+    # Requests with a missing or wrong API key allowed per client address per minute; then 429 for that address.
+    failed_key_limit_per_minute: int = 10
+    # Proxies in front of the API that append to X-Forwarded-For (Render: 1). 0 = use the socket address.
+    trusted_proxy_hops: int = Field(default=0, ge=0)
+    # How long a fact sheet from /api/v1/facts/extract can be confirmed.
+    extraction_ttl_minutes: int = Field(default=30, ge=1, le=24 * 60)
     # Upper bound for one check (LLM + Z3). The worker thread may keep running after the client gets 504.
     request_timeout_s: float = 30.0
 

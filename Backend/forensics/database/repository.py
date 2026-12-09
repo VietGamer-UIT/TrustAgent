@@ -1,15 +1,20 @@
-"""Audit log access. Insert and select only; every query is scoped to one tenant."""
+"""Audit log and pending fact sheets. Every query is scoped to one tenant.
+
+The audit log is insert and select only. A fact sheet is inserted, then marked used once.
+"""
 
 from __future__ import annotations
 
 import uuid
 from dataclasses import asdict
-from typing import TYPE_CHECKING
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Select, desc, func, select
+from sqlalchemy import Select, delete, desc, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from forensics.database.models import AuditLog
+from forensics.database.models import AuditLog, FactExtraction
 
 if TYPE_CHECKING:
     from forensics.pipeline import AuditOutcome
@@ -20,13 +25,26 @@ class AuditRepository:
         self._db = db
         self._tenant = tenant_id
 
-    async def save(self, *, user_input: str, outcome: AuditOutcome) -> AuditLog:
+    async def save(
+        self,
+        *,
+        user_input: str,
+        outcome: AuditOutcome,
+        basis: str,
+        machine_facts: list[dict[str, Any]],
+        confirmed_facts: dict[str, dict[str, Any]] | None = None,
+        changed_facts: list[dict[str, Any]] | None = None,
+    ) -> AuditLog:
         fields = asdict(outcome)
         audit = AuditLog(
             id=str(uuid.uuid4()),
             tenant_id=self._tenant,
             user_input=user_input,
             scenario_type=fields.pop("scenario"),
+            basis=basis,
+            machine_facts=machine_facts,
+            confirmed_facts=confirmed_facts,
+            changed_facts=changed_facts or [],
             **fields,
         )
         self._db.add(audit)
@@ -54,3 +72,72 @@ class AuditRepository:
         count = self._filtered(select(func.count()).select_from(AuditLog), scenario_type, status)
         items = list((await self._db.execute(page)).scalars().all())
         return items, (await self._db.execute(count)).scalar_one()
+
+
+class Claim(StrEnum):
+    OK = "ok"
+    USED = "used"  # this tenant's sheet, already confirmed once
+    MISSING = "missing"  # unknown, expired, or another tenant's: indistinguishable to the caller
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+class ExtractionRepository:
+    def __init__(self, db: AsyncSession, tenant_id: str) -> None:
+        self._db = db
+        self._tenant = tenant_id
+
+    async def save(
+        self, *, text: str, extraction_mode: str, readings: list[dict[str, Any]], ttl: timedelta
+    ) -> FactExtraction:
+        now = _now()
+        # Expired sheets of every tenant are of no use to anyone; clear them as new ones arrive.
+        await self._db.execute(delete(FactExtraction).where(FactExtraction.expires_at < now))
+        row = FactExtraction(
+            id=str(uuid.uuid4()),
+            tenant_id=self._tenant,
+            created_at=now,
+            expires_at=now + ttl,
+            redacted_text=text,
+            extraction_mode=extraction_mode,
+            readings=readings,
+        )
+        self._db.add(row)
+        await self._db.flush()
+        return row
+
+    async def open(self, extraction_id: str) -> tuple[Claim, FactExtraction | None]:
+        """The tenant's unexpired, unused sheet, or why there is none."""
+        stmt = select(FactExtraction).where(
+            FactExtraction.id == extraction_id, FactExtraction.tenant_id == self._tenant
+        )
+        row = (await self._db.execute(stmt)).scalar_one_or_none()
+        if row is None or _aware(row.expires_at) <= _now():
+            return Claim.MISSING, None
+        if row.used_at is not None:
+            return Claim.USED, None
+        return Claim.OK, row
+
+    async def mark_used(self, extraction_id: str) -> bool:
+        """Mark the sheet used; False if another request got there first or it expired meanwhile."""
+        now = _now()
+        stmt = (
+            update(FactExtraction)
+            .where(
+                FactExtraction.id == extraction_id,
+                FactExtraction.tenant_id == self._tenant,
+                FactExtraction.used_at.is_(None),
+                FactExtraction.expires_at > now,
+            )
+            .values(used_at=now)
+            # The row is decided in SQL; do not re-evaluate the clause on loaded objects (SQLite gives naive times).
+            .execution_options(synchronize_session=False)
+        )
+        return (await self._db.execute(stmt)).rowcount == 1
+
+
+def _aware(moment: datetime) -> datetime:
+    # SQLite hands back naive datetimes; they were written in UTC.
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)

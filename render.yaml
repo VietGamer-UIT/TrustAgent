@@ -19,6 +19,9 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      # Render's proxy appends the caller's address to X-Forwarded-For; the wrong-key limit counts per address.
+      - key: TRUSTED_PROXY_HOPS
+        value: "1"
       - key: TRUSTAGENT_LLM_EXTRACTION
         value: "false"
       # SQLite on the free plan is wiped on every redeploy and restart.

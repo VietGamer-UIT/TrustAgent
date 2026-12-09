@@ -1,0 +1,315 @@
+"""Two-step flow: the machine proposes a fact sheet with evidence, a person confirms it, Z3 decides.
+
+Also: the one-step answer never says compliant, wrong keys are limited per address, names are redacted.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+import forensics.database.repository as repository_module
+import forensics.semantic.parser as parser_module
+from api.app import create_app
+from forensics.pipeline import AuditPipeline
+from forensics.privacy import redact_pii
+from tests.conftest import ACME, BETA, KEYS, REPO_ROOT, make_settings
+
+ERASED = (
+    "Hệ thống chấm công lưu vân tay 2000 nhân viên, mã hóa đã bị xóa từ tháng trước, có phân quyền truy cập. "
+    "Liên hệ ông Nguyễn Văn A qua số 0900000000."
+)
+GOLDEN = [
+    json.loads(line)
+    for line in (REPO_ROOT / "tests" / "fixtures" / "golden_cases.jsonl").read_text(encoding="utf-8").splitlines()
+    if line.strip() and '"id"' in line
+]
+
+
+@pytest.fixture
+def pipeline(tmp_path):
+    return AuditPipeline(make_settings(tmp_path))
+
+
+def extract(client: TestClient, text: str, headers: dict = ACME) -> dict:
+    r = client.post("/api/v1/facts/extract", json={"description": text}, headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def machine_values(sheet: dict) -> dict:
+    return {s["scenario"]: {f["name"]: f["value"] for f in s["facts"]} for s in sheet["scenarios"]}
+
+
+def fact(sheet: dict, name: str) -> dict:
+    return next(f for s in sheet["scenarios"] for f in s["facts"] if f["name"] == name)
+
+
+def verify(client: TestClient, sheet: dict, facts: dict, headers: dict = ACME):
+    return client.post(
+        "/api/v1/facts/verify", json={"extraction_id": sheet["extraction_id"], "facts": facts}, headers=headers
+    )
+
+
+# ── Extract ───────────────────────────────────────────────────────────────
+
+
+def test_every_fact_points_at_its_evidence_in_the_redacted_text(client):
+    sheet = extract(client, ERASED)
+    text = sheet["redacted_text"]
+    assert "0900000000" not in text and "Nguyễn Văn A" not in text
+    rows = [f for s in sheet["scenarios"] for f in s["facts"]]
+    assert rows
+    for row in rows:
+        for ev in row["evidence"]:
+            assert text[ev["start"] : ev["end"]] == ev["text"]
+        assert row["status"] in {"stated", "not_stated", "uncertain"}
+        assert row["label"] and row["source"] == "keyword"
+
+
+def test_a_misread_safeguard_shows_the_words_that_mislead(client):
+    sheet = extract(client, ERASED)
+    row = fact(sheet, "has_security_measures")
+    assert row["value"] is True and row["status"] == "stated" and row["used_by_rules"] is True
+    assert any("mã hóa đã bị xóa" in ev["text"] for ev in row["evidence"])
+
+
+def test_extract_stores_only_the_redacted_text(client, settings):
+    extract(client, ERASED)
+    db = sqlite3.connect(settings.database_url.split("///", 1)[1])
+    stored = " ".join(str(v) for row in db.execute("SELECT * FROM fact_extractions") for v in row)
+    assert "0900000000" not in stored and "Nguyễn Văn A" not in stored and "mã hóa đã bị xóa" in stored
+
+
+def test_out_of_scope_text_has_no_fact_sheet(client):
+    sheet = extract(client, "Công ty muốn mở rộng sang Hàn Quốc.")
+    assert sheet["scenarios"] == []
+    r = verify(client, sheet, {})
+    assert r.status_code == 200 and r.json()["status"] == "out_of_scope"
+
+
+# ── Verify ────────────────────────────────────────────────────────────────
+
+
+def test_correcting_the_misread_row_gives_the_right_verdict_and_logs_the_change(client):
+    sheet = extract(client, ERASED)
+    facts = machine_values(sheet)
+    facts["vn_data_protection"]["has_security_measures"] = False
+    r = verify(client, sheet, facts)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "violation" and body["facts_confirmed"] is True
+    assert [v["rule"] for v in body["violations"]] == ["DP-SECURITY"]
+    assert body["changed_facts"] == [
+        {
+            "scenario": "vn_data_protection",
+            "fact": "has_security_measures",
+            "label": fact(sheet, "has_security_measures")["label"],
+            "machine_value": True,
+            "confirmed_value": False,
+        }
+    ]
+    record = client.get(f"/api/v1/forensics/audit/{body['audit_id']}", headers=ACME).json()
+    assert record["basis"] == "confirmed"
+    assert record["confirmed_facts"]["vn_data_protection"]["has_security_measures"] is False
+    assert record["machine_facts"][0]["facts"]["has_security_measures"]["value"] is True
+    assert record["changed_facts"] == body["changed_facts"]
+    assert "Nguyễn Văn A" not in record["user_input"]
+
+
+def test_only_confirmed_facts_can_be_compliant(client):
+    sheet = extract(client, "Ứng dụng lưu dữ liệu khuôn mặt khách hàng, đã mã hóa AES-256 và đã phân quyền truy cập.")
+    body = verify(client, sheet, machine_values(sheet)).json()
+    assert body["status"] == "compliant" and body["is_compliant"] is True and body["changed_facts"] == []
+
+
+def test_a_fact_marked_unknown_is_a_question_not_compliant(client):
+    sheet = extract(client, "Ứng dụng lưu dữ liệu khuôn mặt khách hàng, đã mã hóa AES-256 và đã phân quyền truy cập.")
+    facts = machine_values(sheet)
+    facts["vn_data_protection"]["has_security_measures"] = None
+    body = verify(client, sheet, facts).json()
+    assert body["status"] == "needs_review"
+    assert "has_security_measures" in {m["fact"] for m in body["missing_facts"]}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"has_security_measures": "yes"},
+        {"has_security_measures": 1},
+        {"sensitive_subjects": True},
+        {"sensitive_subjects": -5},
+        {"sensitive_subjects": 2000.5},
+        {"made_up_fact": True},
+    ],
+)
+def test_wrong_types_and_unknown_facts_are_refused_without_using_up_the_sheet(client, change):
+    sheet = extract(client, ERASED)
+    facts = machine_values(sheet)
+    facts["vn_data_protection"].update(change)
+    assert verify(client, sheet, facts).status_code == 422
+    assert verify(client, sheet, machine_values(sheet)).status_code == 200
+
+
+def test_every_fact_in_play_must_be_answered_even_if_unknown(client):
+    sheet = extract(client, ERASED)
+    facts = machine_values(sheet)
+    del facts["vn_data_protection"]["has_security_measures"]
+    r = verify(client, sheet, facts)
+    assert r.status_code == 422 and "biện pháp bảo mật" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("scenarios", [{}, {"vn_bond": {}}])
+def test_the_confirmed_scenarios_must_be_those_extracted(client, scenarios):
+    sheet = extract(client, ERASED)
+    facts = machine_values(sheet) if scenarios else {}
+    facts.update(scenarios)
+    assert verify(client, sheet, facts).status_code == 422
+
+
+def test_the_client_cannot_send_evidence_or_extra_fields(client):
+    sheet = extract(client, ERASED)
+    r = client.post(
+        "/api/v1/facts/verify",
+        json={"extraction_id": sheet["extraction_id"], "facts": machine_values(sheet), "evidence": []},
+        headers=ACME,
+    )
+    assert r.status_code == 422
+
+
+def test_a_sheet_is_used_once(client):
+    sheet = extract(client, ERASED)
+    assert verify(client, sheet, machine_values(sheet)).status_code == 200
+    r = verify(client, sheet, machine_values(sheet))
+    assert r.status_code == 409
+
+
+def test_another_tenants_sheet_does_not_exist(client):
+    sheet = extract(client, ERASED, ACME)
+    r = verify(client, sheet, machine_values(sheet), BETA)
+    assert r.status_code == 404
+    unknown = {**sheet, "extraction_id": "00000000-0000-4000-8000-000000000000"}
+    assert verify(client, unknown, machine_values(sheet), BETA).json()["detail"] == r.json()["detail"]
+    assert verify(client, sheet, machine_values(sheet), ACME).status_code == 200
+
+
+def test_an_expired_sheet_is_gone(client, monkeypatch):
+    sheet = extract(client, ERASED)
+    later = repository_module._now() + timedelta(minutes=31)
+    monkeypatch.setattr(repository_module, "_now", lambda: later)
+    assert verify(client, sheet, machine_values(sheet)).status_code == 404
+
+
+# ── One step ──────────────────────────────────────────────────────────────
+
+
+COMPLIANT_CASES = [c["text"] for c in GOLDEN if c["expected_status"] == "compliant"]
+
+
+@pytest.mark.parametrize("path,field", [("/api/v1/audit", "description"), ("/api/v1/forensics/verify", "user_input")])
+def test_one_step_never_answers_compliant(client, path, field):
+    assert COMPLIANT_CASES
+    for text in COMPLIANT_CASES:
+        r = client.post(path, json={field: text}, headers=ACME)
+        body = r.json()
+        assert body["status"] == "needs_confirmation", text
+        assert body["is_compliant"] is False and body["facts_confirmed"] is False
+        assert body["scenarios"] and "TUÂN THỦ" not in body["explanation"]
+        record = client.get(f"/api/v1/forensics/audit/{body['audit_id']}", headers=ACME).json()
+        assert record["status"] == "needs_confirmation" and record["basis"] == "machine_read"
+
+
+def test_one_step_still_reports_violations_with_the_fact_sheet(client):
+    body = client.post(
+        "/api/v1/audit", json={"description": ERASED.replace("mã hóa đã bị xóa", "chưa mã hóa")}, headers=ACME
+    ).json()
+    assert body["status"] == "violation"
+    assert fact(body, "has_security_measures")["value"] is False
+
+
+# ── LLM quotes ────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("quote", "status", "evidence"),
+    [("đã ký hợp đồng bảo mật", "stated", ["đã ký hợp đồng bảo mật"]), ("không có trong mô tả", "uncertain", [])],
+)
+def test_an_llm_fact_is_stated_only_when_its_quote_is_in_the_text(tmp_path, monkeypatch, quote, status, evidence):
+    text = "Hệ thống lưu vân tay nhân viên, đã ký hợp đồng bảo mật, có phân quyền truy cập."
+    answer = {
+        "scenario_type": "vn_data_protection",
+        "facts": {"has_security_measures": {"value": True, "quote": quote}},
+        "confidence": 0.9,
+    }
+    monkeypatch.setattr(parser_module, "generate_json", lambda *a, **k: answer)
+    pipeline = AuditPipeline(make_settings(tmp_path, trustagent_llm_extraction=True, gemini_api_key="test-key"))
+    sheet = pipeline.extract(text)
+    row = next(f for r in sheet.readings for f in r.facts if f.name == "has_security_measures")
+    assert row.source == "llm" and row.status == status and [e.text for e in row.evidence] == evidence
+
+
+# ── Wrong keys per address ────────────────────────────────────────────────
+
+
+def test_wrong_keys_lock_out_that_address_only(tmp_path):
+    app = create_app(make_settings(tmp_path, failed_key_limit_per_minute=3, trusted_proxy_hops=1))
+    attacker, user = {"X-Forwarded-For": "203.0.113.7"}, {"X-Forwarded-For": "198.51.100.2"}
+    with TestClient(app) as c:
+        for _ in range(3):
+            assert c.get("/api/v1/forensics/audit", headers={**attacker, "X-API-Key": "wrong"}).status_code == 401
+        locked = c.get("/api/v1/forensics/audit", headers={**attacker, "X-API-Key": KEYS["acme"]})
+        assert locked.status_code == 429 and int(locked.headers["Retry-After"]) > 0
+        assert c.get("/api/v1/forensics/audit", headers={**user, **ACME}).status_code == 200
+
+
+def test_a_forged_forwarded_for_does_not_escape_the_lockout(tmp_path):
+    app = create_app(make_settings(tmp_path, failed_key_limit_per_minute=3, trusted_proxy_hops=1))
+    with TestClient(app) as c:
+        for i in range(4):
+            # The client sends its own X-Forwarded-For; the proxy appends the real address after it.
+            headers = {"X-Forwarded-For": f"10.0.0.{i}, 203.0.113.7", "X-API-Key": "wrong"}
+            status = c.get("/api/v1/forensics/audit", headers=headers).status_code
+        assert status == 429
+
+
+def test_without_trusted_proxies_the_header_is_ignored(tmp_path):
+    app = create_app(make_settings(tmp_path, failed_key_limit_per_minute=2))
+    with TestClient(app) as c:
+        for i in range(2):
+            c.get("/api/v1/forensics/audit", headers={"X-Forwarded-For": f"10.0.0.{i}", "X-API-Key": "wrong"})
+        assert c.get("/api/v1/forensics/audit", headers={"X-Forwarded-For": "10.0.0.9", **ACME}).status_code == 429
+
+
+# ── Names ─────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("Ông Nguyễn Văn A ký hợp đồng.", "Nguyễn Văn A"),
+        ("Bà Trần Thị B là kế toán trưởng.", "Trần Thị B"),
+        ("anh Minh phụ trách hồ sơ", "Minh"),
+        ("Chị Lan gửi báo cáo", "Lan"),
+        ("khách hàng Lê Văn C yêu cầu xóa dữ liệu", "Lê Văn C"),
+        ("Họ tên: Phạm D", "Phạm D"),
+        ("Họ và tên: Hoàng Văn E", "Hoàng Văn E"),
+    ],
+)
+def test_names_after_a_label_are_redacted(text, name):
+    assert name not in redact_pii(text)
+
+
+@pytest.mark.parametrize(
+    "text", ["chuyển dữ liệu khách hàng sang Anh và Pháp", "dữ liệu khách hàng Hàn Quốc", "khách hàng của công ty"]
+)
+def test_places_and_ordinary_words_stay(text):
+    assert redact_pii(text) == text
+
+
+def test_name_redaction_changes_no_golden_verdict(pipeline):
+    for case in GOLDEN:
+        assert pipeline.run(redact_pii(case["text"])).status == pipeline.run(case["text"]).status, case["id"]

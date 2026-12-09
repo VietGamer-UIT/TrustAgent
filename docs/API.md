@@ -21,9 +21,27 @@ Health.
 - Auth: none
 - 200: Successful Response → object
 
+### `POST /api/v1/facts/extract`
+
+Đọc dữ kiện từ mô tả, kèm bằng chứng.
+
+- Auth: `X-API-Key` header
+- Body: `application/json` ExtractRequest
+- 200: Successful Response → ExtractResponse
+- 422: Validation Error → HTTPValidationError
+
+### `POST /api/v1/facts/verify`
+
+Kết luận trên dữ kiện đã xác nhận và lưu audit log.
+
+- Auth: `X-API-Key` header
+- Body: `application/json` VerifyFactsRequest
+- 200: Successful Response → VerifiedResult
+- 422: Validation Error → HTTPValidationError
+
 ### `POST /api/v1/audit`
 
-Kiểm toán pháp lý một hành vi/giao dịch.
+Kiểm tra một bước trên dữ kiện máy đọc (chưa xác nhận, không bao giờ trả compliant).
 
 - Auth: `X-API-Key` header
 - Body: `application/json` AuditRequest
@@ -56,7 +74,7 @@ Danh sách audit log.
 - query `limit` (integer, optional, 1-100)
 - query `offset` (integer, optional, at least 0)
 - query `scenario_type` (string, optional)
-- query `status` ("compliant" | "violation" | "needs_review" | "out_of_scope", optional)
+- query `status` ("compliant" | "violation" | "needs_review" | "needs_confirmation" | "out_of_scope", optional)
 - 200: Successful Response → AuditListResponse
 - 422: Validation Error → HTTPValidationError
 
@@ -97,9 +115,13 @@ Tra Cuu Luat.
 - `created_at` (string)
 - `user_input` (string): Mô tả đã ẩn thông tin định danh
 - `scenario_type` (string)
-- `status` ("compliant" | "violation" | "needs_review" | "out_of_scope")
+- `status` ("compliant" | "violation" | "needs_review" | "needs_confirmation" | "out_of_scope")
+- `basis` ("confirmed" | "machine_read"): confirmed: người dùng đã xác nhận dữ kiện; machine_read: luồng một bước, chưa ai xác nhận
 - `violations` (list[Violation])
 - `missing_facts` (list[MissingFact])
+- `machine_facts` (list[object]): Dữ kiện máy đọc: [{scenario, facts: {tên: {value, status, source}}}]
+- `confirmed_facts` (object): Dữ kiện người dùng xác nhận
+- `changed_facts` (list[ChangedFact])
 - `explanation` (string)
 - `extraction_mode` (string)
 - `confidence` (number)
@@ -113,18 +135,57 @@ Tra Cuu Luat.
 
 - `audit_id` (string)
 - `scenario` (string)
-- `status` ("compliant" | "violation" | "needs_review" | "out_of_scope"): violation: có vi phạm; compliant: đáp ứng mọi quy tắc đã áp dụng; needs_review: thiếu dữ kiện hoặc không quy tắc nào áp dụng; out_of_scope: ngoài lĩnh vực hỗ trợ
-- `is_compliant` (boolean): True chỉ khi status là compliant
 - `violations` (list[Violation])
 - `missing_facts` (list[MissingFact]): Dữ kiện còn thiếu để kết luận
 - `explanation` (string): Giải thích tiếng Việt theo mẫu cố định, luôn kèm lưu ý hỗ trợ quyết định
 - `extraction_mode` ("keyword" | "llm")
 - `confidence` (number, 0.0-1.0): Tỷ lệ dữ kiện mà các quy tắc áp dụng cần và mô tả đã nêu; với llm lấy thêm mức nhỏ hơn giữa tỷ lệ này và độ tin cậy mô hình tự báo
 - `duration_ms` (number)
+- `status` ("violation" | "needs_review" | "needs_confirmation" | "out_of_scope"): violation: dữ kiện máy đọc cho thấy vi phạm; needs_confirmation: chưa thấy vi phạm nhưng dữ kiện chưa được xác nhận, chưa phải kết luận tuân thủ; needs_review: thiếu dữ kiện hoặc không quy tắc nào áp dụng; out_of_scope: ngoài lĩnh vực hỗ trợ
+- `is_compliant` (boolean): Luôn false: chỉ dữ kiện đã xác nhận mới cho kết luận tuân thủ
+- `facts_confirmed` (boolean): Luôn false ở luồng một bước
+- `scenarios` (list[ScenarioFacts]): Bảng dữ kiện máy đọc, kèm bằng chứng, để người dùng rà
 
 ### Body_upload_kiem_tra_api_v1_kiem_tra_upload_post
 
 - `file` (string)
+
+### ChangedFact
+
+- `scenario` (string)
+- `fact` (string)
+- `label` (string)
+- `machine_value` (boolean | integer | number)
+- `confirmed_value` (boolean | integer | number)
+
+### Evidence
+
+- `start` (integer): Vị trí ký tự bắt đầu trong redacted_text
+- `end` (integer): Vị trí ký tự kết thúc (không gồm) trong redacted_text
+- `text` (string): Đoạn chữ gốc đã che dữ liệu cá nhân, đúng bằng redacted_text[start:end]
+
+### ExtractRequest
+
+- `description` (string, 5-2000 characters): Mô tả hành vi/giao dịch doanh nghiệp bằng tiếng Việt
+
+### ExtractResponse
+
+- `extraction_id` (string): Gửi lại ở POST /api/v1/facts/verify; dùng được một lần
+- `expires_at` (string)
+- `redacted_text` (string): Mô tả sau khi che dữ liệu cá nhân; evidence trỏ vào chuỗi này
+- `extraction_mode` ("keyword" | "llm")
+- `scenarios` (list[ScenarioFacts]): Rỗng khi mô tả ngoài các lĩnh vực TrustAgent hỗ trợ
+
+### FactRow
+
+- `name` (string)
+- `label` (string): Ý nghĩa dữ kiện bằng tiếng Việt
+- `kind` ("boolean" | "integer" | "number")
+- `value` (boolean | integer | number): Giá trị máy đọc được; null là chưa có
+- `status` ("stated" | "not_stated" | "uncertain"): stated: mô tả nêu rõ (xem evidence); not_stated: mô tả không nêu; uncertain: có nhắc nhưng đọc không chắc
+- `source` ("keyword" | "llm"): Bộ đọc từ khóa hay mô hình ngôn ngữ đề xuất giá trị
+- `evidence` (list[Evidence])
+- `used_by_rules` (boolean): Một quy tắc có thể áp dụng cho mô tả này đọc dữ kiện này, hoặc dữ kiện này quyết định quy tắc nào áp dụng
 
 ### LegalQueryRequest
 
@@ -139,6 +200,32 @@ Tra Cuu Luat.
 
 - `fact` (string)
 - `question` (string): Câu hỏi để người dùng bổ sung
+
+### ScenarioFacts
+
+- `scenario` (string)
+- `label` (string): Lĩnh vực và văn bản pháp luật
+- `facts` (list[FactRow])
+
+### VerifiedResult
+
+- `audit_id` (string)
+- `scenario` (string)
+- `violations` (list[Violation])
+- `missing_facts` (list[MissingFact]): Dữ kiện còn thiếu để kết luận
+- `explanation` (string): Giải thích tiếng Việt theo mẫu cố định, luôn kèm lưu ý hỗ trợ quyết định
+- `extraction_mode` ("keyword" | "llm")
+- `confidence` (number, 0.0-1.0): Tỷ lệ dữ kiện mà các quy tắc áp dụng cần và mô tả đã nêu; với llm lấy thêm mức nhỏ hơn giữa tỷ lệ này và độ tin cậy mô hình tự báo
+- `duration_ms` (number)
+- `status` ("compliant" | "violation" | "needs_review" | "out_of_scope"): violation: có vi phạm; compliant: đáp ứng mọi quy tắc đã áp dụng trên dữ kiện đã xác nhận; needs_review: còn dữ kiện chưa rõ hoặc không quy tắc nào áp dụng; out_of_scope: ngoài lĩnh vực hỗ trợ
+- `is_compliant` (boolean): True chỉ khi status là compliant
+- `facts_confirmed` (boolean, optional)
+- `changed_facts` (list[ChangedFact]): Các dòng người dùng đã đổi so với máy đọc
+
+### VerifyFactsRequest
+
+- `extraction_id` (string)
+- `facts` (object): Dữ kiện đã xác nhận theo từng lĩnh vực của bản trích xuất: {scenario: {tên dữ kiện: giá trị}}. Phải gửi mọi dữ kiện có used_by_rules; null nghĩa là chưa rõ.
 
 ### VerifyRequest
 

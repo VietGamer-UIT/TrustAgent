@@ -6,9 +6,11 @@ it came from, so a person can see "Biện pháp bảo mật: có" next to "mã h
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from enum import StrEnum
 from typing import Any
+
+from pydantic import BaseModel, ValidationError
 
 from forensics.facts import FACT_MODELS, ScenarioType
 from forensics.report import SCENARIO_LABELS
@@ -103,3 +105,67 @@ def read_scenario(parsed: ParseOutcome, text: str, evaluation: Evaluation) -> Sc
             )
         )
     return ScenarioReading(parsed.scenario, SCENARIO_LABELS[parsed.scenario], tuple(rows))
+
+
+# ── Confirmation: the facts a person sends back ───────────────────────────
+
+
+class ConfirmationError(ValueError):
+    """The confirmed facts do not fit the fact sheet; the message is for the user (Vietnamese)."""
+
+
+def as_record(readings: tuple[ScenarioReading, ...]) -> list[dict[str, Any]]:
+    """The fact sheet as plain JSON, as it is stored until confirmed."""
+    return [asdict(r) for r in readings]
+
+
+def summary(stored: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What the audit log keeps of a stored fact sheet: value, status and source per fact (no evidence text)."""
+    return [
+        {
+            "scenario": r["scenario"],
+            "facts": {f["name"]: {k: f[k] for k in ("value", "status", "source")} for f in r["facts"]},
+        }
+        for r in stored
+    ]
+
+
+def confirm(stored: list[dict[str, Any]], submitted: dict[str, dict[str, Any]]) -> dict[ScenarioType, BaseModel]:
+    """Validate the confirmed facts against the stored sheet: exactly its scenarios, every fact in play present
+    (null = not known), values of the declared type (strict: no "yes" for a boolean, no 1 for True)."""
+    expected = [r["scenario"] for r in stored]
+    if set(submitted) != set(expected):
+        raise ConfirmationError(
+            f"Cần xác nhận đúng các lĩnh vực của bản trích xuất: {', '.join(expected) or 'không có'}."
+        )
+    confirmed: dict[ScenarioType, BaseModel] = {}
+    for reading in stored:
+        scenario, values = ScenarioType(reading["scenario"]), submitted[reading["scenario"]]
+        missing = [f["label"] for f in reading["facts"] if f["used_by_rules"] and f["name"] not in values]
+        if missing:
+            raise ConfirmationError(f"Chưa xác nhận: {'; '.join(missing)}. Gửi null nếu chưa rõ.")
+        try:
+            confirmed[scenario] = FACT_MODELS[scenario].model_validate(values, strict=True)
+        except ValidationError as exc:
+            fields = sorted({str(e["loc"][0]) for e in exc.errors() if e["loc"]})
+            raise ConfirmationError(f"Giá trị không hợp lệ ({reading['scenario']}): {', '.join(fields)}.") from None
+    return confirmed
+
+
+def changes(stored: list[dict[str, Any]], confirmed: dict[ScenarioType, BaseModel]) -> list[dict[str, Any]]:
+    """Rows whose confirmed value differs from what the machine read."""
+    out = []
+    for reading in stored:
+        values = confirmed[ScenarioType(reading["scenario"])].model_dump()
+        for fact in reading["facts"]:
+            if values[fact["name"]] != fact["value"]:
+                out.append(
+                    {
+                        "scenario": reading["scenario"],
+                        "fact": fact["name"],
+                        "label": fact["label"],
+                        "machine_value": fact["value"],
+                        "confirmed_value": values[fact["name"]],
+                    }
+                )
+    return out

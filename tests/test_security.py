@@ -32,7 +32,8 @@ def _concrete(path: str) -> str:
 
 @pytest.mark.parametrize("legacy", [False, True])
 def test_every_route_needs_a_valid_key(tmp_path, legacy):
-    app = create_app(make_settings(tmp_path, enable_legacy_document_flow=legacy))
+    # Many wrong keys from one client on purpose; the per-address lockout has its own tests.
+    app = create_app(make_settings(tmp_path, enable_legacy_document_flow=legacy, failed_key_limit_per_minute=0))
     checked = 0
     with TestClient(app) as c:
         for path, methods in iter_routes(app):
@@ -148,7 +149,7 @@ def test_internal_error_returns_generic_message_and_request_id(tmp_path, caplog)
     def boom(text):
         raise ValueError(f"secret detail {FAKE_CCCD}")
 
-    app.state.pipeline.run = boom
+    app.state.pipeline.one_step = boom
     with TestClient(app, raise_server_exceptions=False) as c:
         r = c.post("/api/v1/forensics/verify", json={"user_input": BOND}, headers=ACME)
     assert r.status_code == 500
@@ -220,7 +221,7 @@ def test_slow_pipeline_times_out(tmp_path):
     def slow(text):
         time.sleep(2)
 
-    app.state.pipeline.run = slow
+    app.state.pipeline.one_step = slow
     with TestClient(app) as c:
         r = c.post("/api/v1/forensics/verify", json={"user_input": BOND}, headers=ACME)
     assert r.status_code == 504
