@@ -367,11 +367,24 @@ def _frontend_e2e_against(npm: str, fe: Path, password: str, api: str, key: str)
             )[0]
             == 413,
             **_two_step_through_proxy(base, body, same_site),
+            "real UI in a browser (scripts/ui-e2e.mjs)": _ui_in_browser(fe, base, password),
         }
     finally:
         _stop_tree(proc)
     failed = [name for name, ok in {**refusals, **checks}.items() if not ok]
     record("frontend e2e", "FAIL" if failed else "PASS", "; ".join(failed))
+
+
+def _ui_in_browser(fe: Path, base: str, password: str) -> bool:
+    """Drive the React page itself (Playwright): what it sends and when it lets a verdict through."""
+    env = {**os.environ, "UI_BASE": base, "UI_USER": "verify", "UI_PASSWORD": password}
+    run = subprocess.run(
+        ["node", "scripts/ui-e2e.mjs"], cwd=fe, env=env, capture_output=True, text=True, encoding="utf-8"
+    )
+    for line in (run.stdout + run.stderr).splitlines():
+        if line.startswith(("FAIL", "no browser", "Error")):
+            print("    ui-e2e: " + line.encode("ascii", "backslashreplace").decode())  # any console encoding
+    return run.returncode == 0
 
 
 # The UI's own example of a misread safeguard: the keyword reader sees "mã hóa" and says encrypted.

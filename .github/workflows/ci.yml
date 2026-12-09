@@ -60,6 +60,8 @@ jobs:
       # npm ci, a build with sentinel secrets, a scan of the client bundle for them, and the UI end-to-end test.
       # The UI end-to-end test drives the two-step flow through the proxy against a real API.
       - run: python -m pip install --quiet -r ../requirements.txt
+      # The UI end-to-end test drives the page in a real browser (scripts/ui-e2e.mjs).
+      - run: npm ci && npx playwright install --with-deps chromium
       - run: python ../scripts/verify.py --frontend-only
       - name: npm audit (warning only)
         continue-on-error: true
