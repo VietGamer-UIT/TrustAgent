@@ -221,3 +221,46 @@ def test_a_plainly_stated_safeguard_is_read_as_stated(pipeline, text, scenario, 
     rows = {(r.scenario.value, f.name): f for r in pipeline.extract(text).readings for f in r.facts}
     assert {name: rows[(scenario, name)].value for name in want} == want
     assert all(rows[(scenario, name)].status == "stated" for name in want)
+
+
+# --- step D review: a qualifier sharing a clause with another fact, leading qualifiers, evidence bounds ---
+
+WITH_OTHER_FACT = [
+    (
+        "Hệ thống lưu vân tay nhân viên, có phân quyền và mã hóa, nhưng từ tháng 5 đã tắt cả hai và không chuyển "
+        "dữ liệu ra nước ngoài.",
+        ("has_security_measures", "has_access_control"),
+        "đã tắt cả hai",
+    ),
+    (
+        "Công ty phát hành trái phiếu riêng lẻ, có BCTC đã kiểm toán. Báo cáo đó bị thu hồi và trái phiếu chỉ bán "
+        "cho nhà đầu tư chứng khoán chuyên nghiệp.",
+        ("has_audited_financials",),
+        "bị thu hồi",
+    ),
+    (
+        "Dù đã bị gỡ bỏ từ tháng 5, mã hóa và phân quyền truy cập vẫn được ghi trong quy trình của hệ thống lưu vân "
+        "tay nhân viên.",
+        ("has_security_measures", "has_access_control"),
+        "đã bị gỡ bỏ",
+    ),
+    (
+        "Lưu ý: các biện pháp dưới đây đã ngừng từ tháng 5. Hệ thống lưu vân tay nhân viên, có mã hóa, có phân "
+        "quyền truy cập.",
+        ("has_security_measures", "has_access_control"),
+        "đã ngừng",
+    ),
+]
+
+
+@pytest.mark.parametrize("text,facts,words", WITH_OTHER_FACT)
+def test_a_qualifier_reaches_the_rows_it_undoes(pipeline, text, facts, words):
+    rows = {f.name: f for r in pipeline.extract(redact_pii(text)).readings for f in r.facts}
+    for name in facts:
+        assert any(words in e.text for e in rows[name].evidence), name
+
+
+def test_unrelated_sentences_do_not_pile_into_the_evidence(pipeline):
+    text = " ".join(["Hệ thống lưu vân tay nhân viên có mã hóa."] + ["Văn phòng ở Hà Nội."] * 40)
+    rows = {f.name: f for r in pipeline.extract(text).readings for f in r.facts}
+    assert len(rows["has_security_measures"].evidence) <= 2

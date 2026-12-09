@@ -1059,25 +1059,41 @@ def extract_with_evidence(scenario: ScenarioType, lowered: str) -> tuple[BaseMod
         _SHEET.reset(sheet_token)
         _PENDING.reset(pending_token)
     spans = {name: {_clause_of(lowered, span) for span in sheet.get(name, ())} for name in type(facts).model_fields}
-    _attach_unread_clauses(lowered, spans)
+    _attach_unread_clauses(lowered, {name: sheet.get(name, []) for name in spans}, spans)
     return facts, {name: tuple(sorted(found)) for name, found in spans.items()}
 
 
-def _attach_unread_clauses(text: str, spans: dict[str, set[Span]]) -> None:
-    """A clause no fact was read from may qualify what came before it ("có phân quyền và mã hóa, nhưng từ tháng 5 đã
-    tắt cả hai", "... đã kiểm toán. Báo cáo đó sau bị thu hồi."), so the person confirming must see it: it joins the
-    evidence of the facts read earlier in its sentence or, if none were, of those read in the sentence before."""
-    before: set[str] = set()  # facts read in the last sentence that had any
+# Where a clause splits into parts that may say different things: before a conjunction, which stays with its part.
+_EVIDENCE_JOINT = re.compile(r"\s+(?=(?:và|nhưng|song|còn|mà|rồi|tuy nhiên)\s)")
+
+
+def _attach_unread_clauses(text: str, read: dict[str, list[Span]], spans: dict[str, set[Span]]) -> None:
+    """A part of a clause no fact was read from may qualify facts read near it ("có phân quyền và mã hóa, nhưng từ
+    tháng 5 đã tắt cả hai và không chuyển ...", "... đã kiểm toán. Báo cáo đó bị thu hồi.", "Dù đã bị gỡ bỏ, mã hóa
+    ..."), so the person confirming must see it. It joins the evidence of the facts read earlier in its sentence;
+    failing that, of those read in the sentence just before; failing that, later in its sentence, then in the next
+    sentence. Only facts read directly count, so a run of unrelated sentences does not pile up in the evidence."""
+    sentences = []  # per sentence: [(part, facts read in it)]
     for sentence in _pieces(text, _SENTENCE_BREAK, 0, len(text)):
-        earlier: set[str] = set()
-        for clause in _pieces(text, _EVIDENCE_CLAUSE_END, *sentence):
-            here = {name for name, found in spans.items() if any(s < clause[1] and e > clause[0] for s, e in found)}
+        parts = [
+            part
+            for clause in _pieces(text, _EVIDENCE_CLAUSE_END, *sentence)
+            for part in _pieces(text, _EVIDENCE_JOINT, *clause)
+        ]
+        sentences.append(
+            [(p, {name for name, found in read.items() if any(s < p[1] and e > p[0] for s, e in found)}) for p in parts]
+        )
+    facts_of = [set().union(*(here for _, here in parts)) for parts in sentences]
+    for i, parts in enumerate(sentences):
+        for j, (part, here) in enumerate(parts):
             if here:
-                earlier |= here
                 continue
-            for name in earlier or before:
-                spans[name].add(clause)
-        before = earlier or before
+            earlier = set().union(*(h for _, h in parts[:j]))
+            later = set().union(*(h for _, h in parts[j + 1 :]))
+            previous = facts_of[i - 1] if i else set()
+            following = facts_of[i + 1] if i + 1 < len(sentences) else set()
+            for name in earlier or previous or later or following:
+                spans[name].add(part)
 
 
 def _pieces(text: str, breaks: re.Pattern[str], lo: int, hi: int) -> list[Span]:
