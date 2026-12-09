@@ -53,6 +53,8 @@ class Violation(BaseModel):
 
 
 class MissingFact(BaseModel):
+    # Empty in records saved before areas were named per question.
+    scenario: str = Field("", description="Lĩnh vực của dữ kiện còn thiếu (một mô tả có thể thuộc nhiều lĩnh vực)")
     fact: str
     question: str = Field(description="Câu hỏi để người dùng bổ sung")
 

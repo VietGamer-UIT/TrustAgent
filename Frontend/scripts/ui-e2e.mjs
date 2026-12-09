@@ -117,6 +117,21 @@ await check('a question a flipped answer opens can be answered after "Sửa dữ
   expect(!still.includes('Đã đăng ký thuế chưa'), 'the answered question is asked again')
 })
 
+await check('a question from another area than the deciding one opens on its own row', async () => {
+  await read(
+    'Hợp đồng cung cấp dịch vụ trị giá 500 triệu đồng, phạt vi phạm 60 triệu đồng. Hệ thống chấm công lưu vân tay nhân viên, có mã hóa, có phân quyền truy cập.',
+  )
+  await choose('Có chuyển dữ liệu cá nhân ra nước ngoài', 'Có')
+  await confirmTheRest()
+  await verdictButton().click()
+  await verdictText()
+  await page.getByRole('button', { name: 'Sửa dữ kiện' }).click()
+  await page.getByRole('heading', { name: 'Rà dữ kiện máy đã đọc' }).waitFor()
+  const row = page.locator('li', { hasText: 'Số ngày từ khi chuyển ra nước ngoài đến khi nộp hồ sơ' })
+  expect(await row.locator('span:text-is("Cần trả lời")').isVisible(), 'the data-protection question is not asked')
+  expect(await verdictButton().isDisabled(), 'a verdict is allowed with the question unanswered')
+})
+
 await check('answers settled for one description never carry into another after a failed read', async () => {
   await read(ERASED)
   await confirmTheRest()

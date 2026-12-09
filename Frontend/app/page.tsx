@@ -131,7 +131,7 @@ export default function CheckPage() {
   }
   const fixFacts = () => {
     // The open questions of this verdict become rows to answer in the next reading.
-    setAsked(new Set(verdict?.missing_facts.map((m) => keyOf(verdict.scenario, m.fact))))
+    setAsked(new Set(verdict?.missing_facts.map((m) => keyOf(m.scenario || verdict.scenario, m.fact))))
     read(text, areas, answers)
   }
   const owners: EvidenceOwner[] = rows.map(({ s, f }) => ({ key: keyOf(s.scenario, f.name), label: f.label, evidence: f.evidence }))

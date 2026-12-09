@@ -55,7 +55,7 @@ export function OpenQuestions({ missing }: { missing: MissingFact[] }) {
       </h3>
       <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
         {missing.map((m) => (
-          <li key={m.fact}>{m.question}</li>
+          <li key={`${m.scenario}.${m.fact}`}>{m.question}</li>
         ))}
       </ul>
     </section>

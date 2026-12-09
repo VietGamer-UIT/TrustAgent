@@ -138,7 +138,9 @@ class AuditPipeline:
             confidence = min(confidence, *llm_confidence)
 
         missing = {
-            (f, fact_question(s.evaluation.scenario, f)): None for s in sections for f in s.evaluation.missing_facts
+            (s.evaluation.scenario.value, f, fact_question(s.evaluation.scenario, f)): None
+            for s in sections
+            for f in s.evaluation.missing_facts
         }
         outcome = AuditOutcome(
             scenario=deciding.evaluation.scenario.value,
@@ -154,7 +156,7 @@ class AuditPipeline:
                 for s in sections
                 for r in s.evaluation.violations
             ],
-            missing_facts=[{"fact": f, "question": q} for f, q in missing],
+            missing_facts=[{"scenario": a, "fact": f, "question": q} for a, f, q in missing],
             explanation=explain(sections, status, machine_read=machine_read),
             extraction_mode=parsed[0].extraction_mode,
             confidence=round(confidence, 2),

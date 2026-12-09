@@ -46,6 +46,7 @@ export interface Violation {
 }
 
 export interface MissingFact {
+  scenario: string
   fact: string
   question: string
 }

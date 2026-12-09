@@ -563,3 +563,19 @@ def test_a_surname_that_is_also_a_common_word_is_still_hidden(text, gone):
 )
 def test_text_written_all_in_caps_keeps_its_words_after_a_label(text, kept):
     assert kept in redact_pii(text), redact_pii(text)
+
+
+def test_each_open_question_names_its_area_when_a_text_covers_several(client):
+    sheet = extract(
+        client,
+        "Hợp đồng cung cấp dịch vụ trị giá 500 triệu đồng, phạt vi phạm 60 triệu đồng. Hệ thống chấm công lưu vân tay "
+        "nhân viên, có mã hóa, có phân quyền truy cập.",
+    )
+    assert {s["scenario"] for s in sheet["scenarios"]} >= {"vn_data_protection", "vn_contract_penalty"}
+    sent = {
+        s["scenario"]: {f["name"]: f["value"] for f in s["facts"] if f["used_by_rules"]} for s in sheet["scenarios"]
+    }
+    sent["vn_data_protection"]["is_cross_border"] = True
+    body = verify(client, sheet, sent).json()
+    areas = {m["fact"]: m["scenario"] for m in body["missing_facts"]}
+    assert areas.get("dossier_days") == "vn_data_protection", body["missing_facts"]
