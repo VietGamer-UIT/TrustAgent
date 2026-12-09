@@ -1,97 +1,122 @@
 # TrustAgent
 
-**TrustAgent** is a Neuro-Symbolic platform designed to combine Large Language Models (LLMs) and deterministic solvers (like the Z3 Theorem Prover) for document auditing, legal verification, and advanced decision-making pipelines.
+TrustAgent reads a short Vietnamese description of a business activity, such as a contract clause, a bond offering or a data breach, and checks it against 16 rules taken from Vietnamese laws and decrees. Each answer is one of four statuses: violation, compliant, needs review (with the questions that would settle it) or out of scope. Every violation cites the article it comes from. The Z3 solver makes the decision. A language model can be switched on to help read the text, but it never decides.
 
-*Author: Đoàn Hoàng Việt (Việt Gamer)*
+Author: Đoàn Hoàng Việt. Tiếng Việt: [README.vi.md](README.vi.md).
 
----
+## What it checks
 
-## 📖 Project Overview
+| Area | Legal text in the repo | Rules |
+| --- | --- | --- |
+| Personal data protection | Decree 356/2025/NĐ-CP | access control and security measures for sensitive data, 60-day filing after a cross-border transfer, national-security assessment above the Form 09 thresholds, 72-hour notice to data subjects and 5-year records when location or biometric data leaks |
+| Important and core data | Decree 165/2025/NĐ-CP | impact assessment before a cross-border transfer, approval before core data leaves the country |
+| Private corporate bonds | Decree 200/2026/NĐ-CP | audited prior-year statements, eligible investors for plain and for convertible bonds, results disclosed within 10 days |
+| Tax administration | Decree 252/2026/NĐ-CP | late payment interest starts the day after the deadline |
+| Tax registration | Circular 90/2026/TT-BTC, Decree 252/2026/NĐ-CP | foreign suppliers must register unless all revenue is withheld, 10-working-day deadline for direct first registration |
+| Contract penalties | Article 301, Commercial Law 2005 | penalty capped at 8% of the breached obligation |
 
-TrustAgent was originally built to automate and verify complex document reasoning (e.g., contracts, tax invoices) in the Vietnamese legal context. It uses a **RAG (Retrieval-Augmented Generation)** architecture integrated with autonomous agents and formal verification methods to ensure accuracy and compliance.
+The texts live in `Backend/forensics/rag/legal_data/`. A test fails if a rule quotes a sentence that is not in its file. Parts of these laws that are not modelled are marked `TODO(legal-review)` in `Backend/forensics/rules/catalog.py`.
 
-### Main Capabilities (CURRENT)
-- **Document & Legal Auditing:** Uses specialized agents to parse and analyze documents against legal frameworks.
-- **Forensics Gatekeeper:** A dedicated Z3-powered engine that formally verifies logic extracted by LLMs, ensuring constraints (like tax logic or contractual conditions) are mathematically sound.
-- **Legal Retrieval (RAG):** Retrieves relevant legal clauses to ground LLM responses in actual law.
+## How it decides
 
-### Extended Capabilities (HISTORICAL / REUSABLE ENGINEERING)
-TrustAgent's retrieval stack was extended through prior engineering work with an advanced **LegalIR (Information Retrieval)** pipeline. The **reusable engineering components** have been retained in `pipelines/`. These include:
-- Dense and BM25 lexical retrieval union.
-- Multi-chunk document scoring aggregation.
-- Cross-encoder reranking (e.g., using PEFT/LoRA).
-- Candidate generation and rank fusion frameworks.
-- Advanced evaluation utilities for retrieval performance.
-
----
-
-## 🏗️ Architecture
-
-A complete conceptual breakdown is available in [ARCHITECTURE.md](ARCHITECTURE.md).
-
-```plaintext
-TrustAgent/
-├── Frontend/          # Next.js — Workspace, Forensics, Audit Trail, Legal UI
-├── Backend/           # FastAPI + LangGraph
-│   ├── core/          # Document audit pipeline
-│   ├── agents/        # Document / Tax / Legal agents
-│   ├── forensics/     # Module Forensics (Z3 legal gatekeeper)
-│   ├── z3_engine/     # Z3 for contract/invoice flow
-│   ├── rag/           # Legal RAG (ChromaDB)
-│   ├── data_pipeline/ # Data collection & caching
-│   └── scripts/       # Reusable evaluation and inference utilities
-└── docker-compose.yml
+```mermaid
+flowchart LR
+    A[Vietnamese text] --> B[PII redaction]
+    B --> C[Keyword parser]
+    B -. optional .-> D[Gemini proposes facts]
+    C --> E[Facts per scenario, Pydantic]
+    D -. fills gaps only .-> E
+    E --> F[Z3: entailment per rule]
+    F --> G[Vietnamese template + citations]
+    G --> H[(Audit log)]
 ```
 
-### High-Level Flow (CURRENT)
-1. **User Query** → TrustAgent API
-2. **Query Processing** → Analyzes intent and extracts constraints.
-3. **Retrieval Layer** → Fetches relevant legal context from the production ChromaDB.
-4. **Agent Analysis** → Synthesizes the retrieved data.
-5. **Forensics Verification** → Z3 Theorem Prover validates the mathematical/logical claims.
-6. **Decision Layer** → Final answer is returned to the user.
+The parser finds every area the text mentions and pulls out amounts, day counts and yes/no facts. A fact the text does not state stays empty. For each rule, Z3 checks whether the stated facts prove a violation, prove compliance, or leave the question open; an open question becomes a needs-review answer that lists the missing facts. When several areas apply, the most severe status wins. Details are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
----
+## Run it
 
-## 🚀 Local Development
+You need Python 3.11. The web UI needs Node 20.9 or later (CI and Render use 22).
 
-### Prerequisites
-- Docker & Docker Compose
-- Python 3.12+
-- Node.js 20+
+Locally, with a development key setup:
 
-### Quick Start (Docker)
 ```bash
-docker compose up --build
+python -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt   # Windows: .venv\Scripts\python
+cp .env.example .env    # set TRUSTAGENT_API_KEYS=demo:<a long random key>
+cd Backend && ../.venv/bin/python -m uvicorn main:app --port 8000
 ```
 
-### Quick Start (Local)
-**Backend:**
+Generate a key with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Then call the API with the key in the `X-API-Key` header:
+
 ```bash
-cd Backend
-pip install -r requirements.txt
-uvicorn main:app --reload --port 8000
+printf '%s' '{"description": "Hợp đồng cung cấp dịch vụ phần mềm trị giá 500 triệu VNĐ. Điều khoản phạt vi phạm được ghi là 60 triệu VNĐ."}' > body.json
+curl -s http://127.0.0.1:8000/api/v1/audit \
+  -H "X-API-Key: <your key>" -H "Content-Type: application/json" --data-binary @body.json
 ```
-*Note: Configuration is loaded from `.env`. Ensure `GOOGLE_API_KEY` is set for LLM usage. If missing, the Forensics module will fallback to a MockParser.*
 
-**Frontend:**
+The body goes through a file because some Windows shells mangle UTF-8 in command-line arguments.
+
+The answer (shortened):
+
+```json
+{
+  "scenario": "vn_contract_penalty",
+  "status": "violation",
+  "violations": [
+    {
+      "rule": "CONTRACT-PENALTY-CAP",
+      "detail": "Mức phạt 60.000.000 đồng vượt 8% giá trị phần nghĩa vụ bị vi phạm (hợp đồng trị giá 500.000.000 đồng, nên phần bị vi phạm không thể lớn hơn). Ngoại lệ của Điều 266 Luật Thương mại không được xét.",
+      "legal_reference": "Điều 301 Luật Thương mại 2005"
+    }
+  ],
+  "missing_facts": [],
+  "extraction_mode": "keyword",
+  "confidence": 1.0
+}
+```
+
+The web UI (checker and audit log) runs from `Frontend/`:
+
 ```bash
-cd Frontend
-npm install
-npm run dev
+cd Frontend && npm ci
+BACKEND_URL=http://127.0.0.1:8000 BACKEND_API_KEY=<your key> npm run dev    # http://localhost:3000
 ```
 
----
+The browser never sees the key: the Next.js server adds it when it forwards the three routes the UI uses (check, audit log list, one audit record) to the backend.
 
-## 🔐 Security & Data Separation
+With Docker, fill `POSTGRES_PASSWORD`, `TRUSTAGENT_API_KEYS`, `FRONTEND_API_KEY` (one of those keys) and `BASIC_AUTH_USER` / `BASIC_AUTH_PASSWORD` in `.env`, then run `docker compose up --build`. The UI is on port 3000 behind basic auth.
 
-**Production vs. Experimental Data:**
-TrustAgent strictly separates production data from experimental or historical contest artifacts. 
-- The production database resides in `Backend/rag/chroma_db`. 
-- **NO** third-party datasets (including historical test/train/public/private data) are distributed, stored, or reconstructed in this repository.
+The full API reference is [docs/API.md](docs/API.md), generated from the OpenAPI schema.
 
-For more details on our strict data isolation and artifact policy, see [SECURITY.md](SECURITY.md).
+## How well it reads Vietnamese
 
----
+`tests/fixtures/golden_cases.jsonl` holds 50 cases I wrote by hand. They have not been reviewed by a lawyer. A case counts as correct only when the area, the status and the set of violated rules all match. In the default keyword mode, 47 of 50 are correct (0.94):
 
-*TrustAgent — Engineered for precision, verified by logic.*
+| Area | Correct |
+| --- | --- |
+| Personal data protection | 10/10 |
+| Important and core data | 6/6 |
+| Private corporate bonds | 7/8 |
+| Tax administration | 6/7 |
+| Tax registration | 7/7 |
+| Contract penalties | 7/8 |
+| Out of scope | 4/4 |
+
+The three misses are informal paraphrases that the keyword parser does not recognise, so they come back out of scope. CI fails if accuracy drops below 0.94. Run the evaluation with `python scripts/eval_golden.py`. The Gemini mode has not been measured.
+
+## Limitations
+
+- An answer is only as correct as the encoded rules. TrustAgent covers 16 rules from six legal areas, and some articles are encoded only in part (see `TODO(legal-review)`).
+- A compliant answer means none of the checked rules is broken by what the text states. It does not mean the activity complies with Vietnamese law, and it is not legal advice.
+- The legal texts are copies made in 2026. When a decree is amended or replaced, the file and the rules must be updated by hand.
+- The keyword parser reads a fixed set of phrasings. Missing facts become questions, so many inputs end as needs review. But a safeguard described as switched off, refused or partial in a wording it does not know ("mã hóa đã bị xóa", "đăng ký thuế bị bác"), a repeating penalty phrased an unusual way, or a buyer it has no word for can still be read as in place, and the answer can then be compliant. Read compliant as "no violation found in the phrasings TrustAgent recognises" and have someone read the text before relying on it.
+
+## Check the repo
+
+```bash
+python scripts/verify.py
+```
+
+This runs ruff, pytest, the golden evaluation, a smoke test of the API in a clean virtualenv, `pip check`, a scan of tracked files for secrets, the Docker build, the frontend build and an end-to-end test of the UI proxy. A step whose tool is missing is reported as SKIPPED with the reason. On pushes to main and on every pull request, GitHub Actions runs ruff, pytest, the golden evaluation and the scan, builds the frontend, and runs gitleaks; `pip-audit` and `npm audit` report without failing the build.
+
+Security notes are in [SECURITY.md](SECURITY.md).

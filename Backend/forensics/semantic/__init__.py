@@ -1,1 +1,1 @@
-﻿# TrustAgent — Semantic Parsing Layer (Phase 2)
+"""Semantic parsing: free text to typed facts."""

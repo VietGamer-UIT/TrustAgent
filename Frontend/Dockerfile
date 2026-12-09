@@ -1,21 +1,18 @@
-# Sử dụng Node.js 20 Alpine siêu nhẹ
-FROM node:20-alpine
-
+FROM node:20-alpine AS build
 WORKDIR /app
-
-# Copy các file config dependency
-COPY package.json package-lock.json* ./
-
-# Cài đặt dependency
-RUN npm install
-
-# Copy toàn bộ mã nguồn Frontend
+COPY package.json package-lock.json ./
+RUN npm ci
 COPY . .
+# Server-only settings (BACKEND_URL, BACKEND_API_KEY, BASIC_AUTH_*) are read at runtime, never baked in.
+ENV NEXT_TELEMETRY_DISABLED=1
+RUN npm run build && npm prune --omit=dev
 
-# Build ứng dụng cho Production
-RUN npm run build
-
+FROM node:20-alpine
+WORKDIR /app
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
+COPY --from=build --chown=node:node /app/package.json /app/next.config.js ./
+COPY --from=build --chown=node:node /app/node_modules ./node_modules
+COPY --from=build --chown=node:node /app/.next ./.next
+USER node
 EXPOSE 3000
-
-# Khởi động Next.js server
 CMD ["npm", "start"]

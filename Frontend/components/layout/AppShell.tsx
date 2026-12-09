@@ -4,19 +4,12 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { ReactNode } from 'react'
 import { motion } from 'framer-motion'
-import {
-  Shield,
-  ScrollText,
-  FileSearch,
-  BookOpen,
-} from 'lucide-react'
+import { Shield, ScrollText } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 const NAV = [
-  { href: '/', label: 'Chứng từ', desc: 'Upload & kiểm toán hóa đơn', icon: FileSearch },
-  { href: '/forensics', label: 'Forensics', desc: 'Kiểm chứng pháp lý Z3', icon: Shield },
-  { href: '/legal-knowledge', label: 'Tra cứu luật', desc: 'Hỏi đáp pháp lý (RAG)', icon: BookOpen },
-  { href: '/audit-trail', label: 'Audit Trail', desc: 'Lịch sử kiểm chứng', icon: ScrollText },
+  { href: '/', label: 'Kiểm tra tuân thủ', desc: 'Đối chiếu mô tả với quy định', icon: Shield },
+  { href: '/audit-trail', label: 'Nhật ký kiểm tra', desc: 'Các lần kiểm tra đã lưu', icon: ScrollText },
 ] as const
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -88,7 +81,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <div className="min-w-0">
               <p className="truncate text-sm font-medium text-slate-200">TrustAgent</p>
               <p className="truncate text-[11px] text-slate-500">
-                Đoàn Hoàng Việt (Việt Gamer)
+                Đoàn Hoàng Việt
               </p>
             </div>
           </div>

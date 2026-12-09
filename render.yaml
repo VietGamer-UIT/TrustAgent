@@ -1,24 +1,49 @@
+# Render Blueprint for the pilot: API plus web UI, both on the free plan.
+# Values marked sync: false are secrets; set them in the Render dashboard, never in this file.
 services:
   - type: web
     name: trustagent-api
-    env: python
-    region: singapore  # Gần Việt Nam nhất
+    runtime: python
+    region: singapore
     plan: free
-    pythonVersion: "3.11.9"
-    buildCommand: "pip install -r requirements-render.txt"
-    startCommand: "cd Backend && uvicorn main:app --host 0.0.0.0 --port $PORT"
+    buildCommand: pip install -r requirements.txt
+    startCommand: cd Backend && uvicorn main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
-      - key: GOOGLE_API_KEY
-        sync: false  # Nhập thủ công trên dashboard Render
-      - key: TRUSTAGENT_API_KEY
-        sync: false  # API key cho đối tác B2B
-      - key: TRUSTAGENT_USE_CHROMA
-        value: "0"  # Tắt ChromaDB trên Render (dùng keyword search)
-      - key: LOG_LEVEL
-        value: "INFO"
+      - key: PYTHON_VERSION
+        value: 3.11.9
       - key: APP_ENV
-        value: "production"
-      # SQLite (không cần PostgreSQL cho demo)
+        value: production
+      # tenant:key pairs, comma separated; include the key the web UI uses.
+      - key: TRUSTAGENT_API_KEYS
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TRUSTAGENT_LLM_EXTRACTION
+        value: "false"
+      # SQLite on the free plan is wiped on every redeploy and restart.
       - key: DATABASE_URL
-        value: "sqlite+aiosqlite:///./trustagent_forensics.db"
+        value: sqlite+aiosqlite:///./trustagent_forensics.db
+
+  - type: web
+    name: trustagent-web
+    runtime: node
+    region: singapore
+    plan: free
+    rootDir: Frontend
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: 22.12.0
+      - key: NEXT_TELEMETRY_DISABLED
+        value: "1"
+      - key: BACKEND_URL
+        value: https://trustagent-api.onrender.com
+      - key: BACKEND_API_KEY
+        sync: false
+      - key: BASIC_AUTH_USER
+        sync: false
+      - key: BASIC_AUTH_PASSWORD
+        sync: false

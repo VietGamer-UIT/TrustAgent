@@ -1,27 +1,16 @@
-"""
-TrustAgent — Semantic Parser (Bộ Luật Việt Nam)
+"""Semantic parsing: Vietnamese free text -> scenario + facts for the rule engine.
 
-Cầu nối giữa Neural Layer (Gemini LLM) và Symbolic Layer (Z3).
+Two modes, reported to the caller as `extraction_mode`:
+  - "keyword" (default): deterministic KeywordParser.
+  - "llm" (TRUSTAGENT_LLM_EXTRACTION=true and a Gemini key): Gemini proposes scenario + facts as JSON,
+    validated against the fact models in forensics.facts; any error or unknown field falls back to "keyword".
+    The proposal only fills facts the keyword parser left empty; where the two disagree the fact is dropped.
+    The keyword facts travel with the result so the pipeline can refuse a "compliant" the keywords do not reach.
 
-Hỗ trợ 5 bộ luật từ legal_data/:
-  1. NghiDinh_356_2025_PDPD.md    → VN_DATA_PROTECTION  (bảo vệ dữ liệu cá nhân)
-  2. NghiDinh_165_2025.md         → VN_DATA_LAW          (luật dữ liệu)
-  3. NghiDinh_200_2026.md         → VN_BOND              (trái phiếu doanh nghiệp)
-  4. NghiDinh_252_2026.md         → VN_TAX_MGMT          (quản lý thuế)
-  5. ThongTu_90_2026_DangKyThue.md → VN_TAX_REGISTER     (đăng ký thuế)
+Every scenario the text names is checked, not only the first one (a contract that also processes biometric
+data is judged on both).
 
-Luồng xử lý:
-  1. Nhận mô tả hoạt động bằng ngôn ngữ tự nhiên
-  2. Phát hiện kịch bản pháp lý phù hợp
-  3. Trích xuất biến boolean/int cần thiết cho Z3
-  4. Validate bằng Pydantic
-  5. Trả về ParseResult → Z3 kiểm chứng
-
-Chế độ hoạt động:
-  - Có GEMINI_API_KEY: GeminiSemanticParser (AI trích xuất)
-  - Không có key:     MockSemanticParser (rule-based, dev/test)
-
-Anti-hallucination: Mọi field boolean/int default = False/999 (worst-case)
+The parser only reports what the text says. A fact the text does not state is None; it is never guessed.
 """
 
 from __future__ import annotations
@@ -29,125 +18,243 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any
+from dataclasses import dataclass
+from datetime import date
+from fractions import Fraction
 
-from .prompts import (
-    SYSTEM_PROMPT,
-    DETECT_SCENARIO_PROMPT,
-    VN_DATA_PROTECTION_EXTRACT_PROMPT,
-    EXPLAIN_RESULT_PROMPT,
-)
-from .schemas import (
-    ParseResult,
-    ParsedVNDataProtection,
-    ParsedVNDataLaw,
-    ParsedVNBond,
-    ParsedVNTaxMgmt,
-    ParsedVNTaxRegister,
+from pydantic import BaseModel, Field
+
+from forensics.config import Settings
+from forensics.facts import (
+    FACT_MODELS,
+    BondFacts,
+    ContractPenaltyFacts,
+    DataLawFacts,
+    DataProtectionFacts,
     ScenarioType,
+    TaxMgmtFacts,
+    TaxRegisterFacts,
 )
+from forensics.llm import generate_json
+
+from .money import find_amounts, find_counts
 
 logger = logging.getLogger(__name__)
 
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Helper: trích xuất JSON từ text LLM
-# ─────────────────────────────────────────────────────────────────────────────
-def _extract_json(text: str) -> dict[str, Any]:
-    """Trích xuất JSON từ chuỗi text của LLM (có thể wrap trong markdown)."""
-    text = text.strip()
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        pass
-    match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
-    if match:
-        try:
-            return json.loads(match.group(1))
-        except json.JSONDecodeError:
-            pass
-    match = re.search(r"\{.*\}", text, re.DOTALL)
-    if match:
-        try:
-            return json.loads(match.group(0))
-        except json.JSONDecodeError:
-            pass
-    raise ValueError(f"Không thể trích xuất JSON từ: {text[:200]}")
+# Scenario keywords so common in ordinary contracts that they must not pull a contract case elsewhere.
+_GENERIC_KEYWORDS = frozenset(
+    {"khách hàng", "người dùng", "nhân viên", "địa chỉ", "y tế", "hóa đơn điện tử", "bảo lãnh thanh toán"}
+)
+_NEGATED_BEFORE = re.compile(r"(?:không|chưa)\s+(?:có\s+)?(?:điều\s+khoản\s+)?$")
+_PERCENT_RE = re.compile(r"(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(?:%|phần trăm\b)")
+_PENALTY_FIGURE_RE = re.compile(
+    r"phạt.{0,60}?(?:\d\s*%|\d\s*phần trăm|\d\s*(?:tỷ|tỉ|triệu|tr\b|nghìn|ngàn|đồng|vnđ|vnd|đ\b))"
+)
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Mock Parser — rule-based cho dev/test
-# ─────────────────────────────────────────────────────────────────────────────
-class MockSemanticParser:
+_SENTENCE_BREAK = re.compile(r"\.(?:\s|$)|[;\n]")
+# A fine from the state: an administrative sanction or late-payment interest, or a tax office or tax named
+# close to the fine. A sentence that names the contract's own penalty ("phạt vi phạm", "phạt hợp đồng",
+# "giá trị hợp đồng") is a contract penalty whatever else it says.
+_STATE_FINE = re.compile(
+    r"\bxử phạt\b|\bphạt hành chính\b|\bvi phạm hành chính\b|\bphạt chậm nộp\b|\btiền chậm nộp\b"
+    r"|\bcơ quan\b.{0,30}\bphạt\b|\bthuế\b.{0,30}\bbị phạt\b|\bbị phạt\b.{0,30}\bthuế\b"
+)
+_CONTRACT_PENALTY_NAMED = re.compile(r"\bphạt (?:vi phạm|hợp đồng)\b|\bgiá trị hợp đồng\b")
+
+
+def _contract_penalty_stated(text: str) -> bool:
+    """A contractual penalty with a figure: "phạt vi phạm"/"phạt hợp đồng", or "phạt" in a sentence about the
+    contract. A fine from the tax office ("nộp thuế chậm và bị phạt 20 triệu") is not a contract penalty."""
+    for sentence in _SENTENCE_BREAK.split(text):
+        if not _PENALTY_FIGURE_RE.search(sentence):
+            continue
+        if _CONTRACT_PENALTY_NAMED.search(sentence):
+            return True
+        if "hợp đồng" in sentence and not _STATE_FINE.search(sentence):
+            return True
+    return False
+
+
+class KeywordParser:
     """
-    Giả lập Gemini bằng keyword-based parsing.
-    Dùng cho môi trường dev/test khi chưa có GEMINI_API_KEY.
+    Deterministic scenario detection and fact extraction (default mode, no API cost).
 
-    Anti-hallucination:
-    - Chỉ set True khi từ khoá xuất hiện RÕ RÀNG trong câu
-    - Mọi trường mặc định = False / 999 (worst-case)
+    A fact is True or False only when the text says so; otherwise it stays None and the rule engine
+    asks for it. Trigger facts (is the activity described at all?) default to False.
     """
 
     # ── Từ khoá nhận diện kịch bản ────────────────────────────────────────
 
     _DP_KEYWORDS = [
-        "vân tay", "khuôn mặt", "sinh trắc", "biometric", "fingerprint",
-        "gps", "định vị", "location", "vị trí",
-        "tài khoản ngân hàng", "lịch sử giao dịch",
-        "sức khỏe", "bệnh án", "y tế", "hồ sơ y tế",
-        "tôn giáo", "xu hướng tình dục",
-        "dữ liệu cá nhân", "personal data", "gdpr", "pdpd",
-        "mống mắt", "iris", "adn", "dna", "giọng nói",
-        "lộ dữ liệu", "data breach", "rò rỉ", "bị tấn công", "bị hack",
-        "mật khẩu", "cccd", "căn cước",
+        "vân tay",
+        "khuôn mặt",
+        "sinh trắc",
+        "biometric",
+        "fingerprint",
+        "gps",
+        "định vị",
+        "location",
+        "vị trí",
+        "tài khoản ngân hàng",
+        "lịch sử giao dịch",
+        "sức khỏe",
+        "bệnh án",
+        "y tế",
+        "hồ sơ y tế",
+        "tôn giáo",
+        "xu hướng tình dục",
+        "dữ liệu cá nhân",
+        "personal data",
+        "gdpr",
+        "pdpd",
+        "mống mắt",
+        "iris",
+        "adn",
+        "dna",
+        "giọng nói",
+        "lộ dữ liệu",
+        "data breach",
+        "rò rỉ",
+        "bị tấn công",
+        "bị hack",
+        "mật khẩu",
+        "cccd",
+        "căn cước",
         "nghị định 356",
         # Dữ liệu cơ bản (Điều 3 NĐ356) — cũng thuộc phạm vi PDPD
-        "họ tên", "số điện thoại", "sđt", "ngày sinh", "địa chỉ",
-        "hình ảnh cá nhân", "tình trạng hôn nhân", "tài khoản số",
-        "khách hàng", "người dùng", "nhân viên",
+        "họ tên",
+        "số điện thoại",
+        "sđt",
+        "ngày sinh",
+        "địa chỉ",
+        "hình ảnh cá nhân",
+        "tình trạng hôn nhân",
+        "tài khoản số",
+        "khách hàng",
+        "người dùng",
+        "nhân viên",
     ]
 
     _DATA_LAW_KEYWORDS = [
-        "dữ liệu quan trọng", "dữ liệu cốt lõi", "trung tâm dữ liệu quốc gia",
-        "luật dữ liệu", "nghị định 165", "nd 165",
-        "lưu trữ nội địa", "data localization", "dữ liệu nhà nước",
-        "quản trị dữ liệu", "data governance", "hạ tầng dữ liệu",
+        "dữ liệu quan trọng",
+        "dữ liệu cốt lõi",
+        "trung tâm dữ liệu quốc gia",
+        "luật dữ liệu",
+        "nghị định 165",
+        "nd 165",
+        "lưu trữ nội địa",
+        "data localization",
+        "dữ liệu nhà nước",
+        "quản trị dữ liệu",
+        "data governance",
+        "hạ tầng dữ liệu",
     ]
 
     _BOND_KEYWORDS = [
-        "trái phiếu", "bond", "phát hành trái phiếu", "trái phiếu doanh nghiệp",
-        "chào bán", "nhà đầu tư chuyên nghiệp", "bảo lãnh thanh toán",
-        "nghị định 200", "nd 200", "thị trường trái phiếu",
+        "trái phiếu",
+        "bond",
+        "phát hành trái phiếu",
+        "trái phiếu doanh nghiệp",
+        "chào bán",
+        "nhà đầu tư chuyên nghiệp",
+        "bảo lãnh thanh toán",
+        "nghị định 200",
+        "nd 200",
+        "thị trường trái phiếu",
     ]
 
     _TAX_MGMT_KEYWORDS = [
-        "kê khai thuế", "nộp thuế", "hoàn thuế", "kiểm tra thuế", "thanh tra thuế",
-        "nợ thuế", "chậm nộp thuế", "thuế thu nhập doanh nghiệp", "thuế gtgt",
-        "nghị định 252", "nd 252", "luật quản lý thuế", "cơ quan thuế",
-        "thuế tndn", "thuế tncn", "hóa đơn điện tử",
+        "kê khai thuế",
+        "nộp thuế",
+        "đóng thuế",
+        "hoàn thuế",
+        "kiểm tra thuế",
+        "thanh tra thuế",
+        "nợ thuế",
+        "chậm nộp thuế",
+        "tiền thuế",
+        "nộp chậm",
+        "thuế thu nhập doanh nghiệp",
+        "thuế gtgt",
+        "nghị định 252",
+        "nd 252",
+        "luật quản lý thuế",
+        "cơ quan thuế",
+        "thuế tndn",
+        "thuế tncn",
+        "hóa đơn điện tử",
     ]
 
     _TAX_REGISTER_KEYWORDS = [
-        "đăng ký thuế", "mã số thuế", "mst", "cấp mã số thuế",
-        "thay đổi thông tin thuế", "chấm dứt mã số thuế",
-        "thông tư 90", "tt 90", "nhà cung cấp nước ngoài",
-        "sàn thương mại điện tử", "đăng ký mst", "khai thay",
+        "đăng ký thuế",
+        "mã số thuế",
+        "mst",
+        "cấp mã số thuế",
+        "thay đổi thông tin thuế",
+        "chấm dứt mã số thuế",
+        "thông tư 90",
+        "tt 90",
+        "nhà cung cấp nước ngoài",
+        "sàn thương mại điện tử",
+        "đăng ký mst",
+        "khai thay",
+        "nộp thay",
     ]
 
     _SENSITIVE_KEYWORDS = [
-        "vân tay", "khuôn mặt", "sinh trắc", "biometric", "fingerprint",
-        "mống mắt", "iris", "adn", "dna", "giọng nói",
-        "gps", "định vị", "location", "vị trí địa lý", "tọa độ",
-        "tài khoản ngân hàng", "lịch sử giao dịch", "thông tin tín dụng",
-        "sức khỏe", "bệnh án", "hồ sơ y tế",
-        "tôn giáo", "xu hướng tình dục", "thông tin tội phạm",
-        "mật khẩu", "cccd", "căn cước công dân",
+        "vân tay",
+        "khuôn mặt",
+        "sinh trắc",
+        "biometric",
+        "fingerprint",
+        "mống mắt",
+        "iris",
+        "adn",
+        "dna",
+        "giọng nói",
+        "gps",
+        "định vị",
+        "location",
+        "vị trí địa lý",
+        "tọa độ",
+        "tài khoản ngân hàng",
+        "lịch sử giao dịch",
+        "thông tin tín dụng",
+        "sức khỏe",
+        "bệnh án",
+        "hồ sơ y tế",
+        "tôn giáo",
+        "xu hướng tình dục",
+        "thông tin tội phạm",
+        "mật khẩu",
+        "cccd",
+        "căn cước công dân",
     ]
 
     # ── Detect scenario ────────────────────────────────────────────────────
 
     def detect_scenario(self, user_input: str) -> ScenarioType:
         text = user_input.lower()
+
+        # A contract with a concrete penalty figure is a contract case unless the text names a more specific
+        # field (bonds, tax, data). Generic words like "khách hàng" or "nhân viên" must not pull it elsewhere.
+        is_contract = "hợp đồng" in text and "phạt" in text
+        specific = [
+            kw
+            for kws in (
+                self._TAX_REGISTER_KEYWORDS,
+                self._TAX_MGMT_KEYWORDS,
+                self._BOND_KEYWORDS,
+                self._DATA_LAW_KEYWORDS,
+                self._DP_KEYWORDS,
+                self._SENSITIVE_KEYWORDS,
+            )
+            for kw in kws
+            if kw not in _GENERIC_KEYWORDS
+        ]
+        if is_contract and _PENALTY_FIGURE_RE.search(text) and not any(kw in text for kw in specific):
+            return ScenarioType.VN_CONTRACT_PENALTY
 
         # Ưu tiên kiểm tra từ khoá đặc trưng nhất trước
         if any(kw in text for kw in self._TAX_REGISTER_KEYWORDS):
@@ -160,544 +267,759 @@ class MockSemanticParser:
             return ScenarioType.VN_DATA_LAW
         if any(kw in text for kw in self._DP_KEYWORDS):
             return ScenarioType.VN_DATA_PROTECTION
+        if is_contract:
+            return ScenarioType.VN_CONTRACT_PENALTY
 
         return ScenarioType.UNKNOWN
 
-    # ── Parse từng kịch bản ───────────────────────────────────────────────
-
-    def parse_vn_data_protection(self, user_input: str) -> ParsedVNDataProtection:
-        """NghiDinh_356_2025_PDPD.md — Bảo vệ dữ liệu cá nhân."""
+    def detect_scenarios(self, user_input: str) -> list[ScenarioType]:
+        """The primary scenario first, then every other scenario the text names with a specific keyword."""
         text = user_input.lower()
+        found = [self.detect_scenario(text)]
+        for scenario, keywords in (
+            (ScenarioType.VN_TAX_REGISTER, self._TAX_REGISTER_KEYWORDS),
+            (ScenarioType.VN_TAX_MGMT, self._TAX_MGMT_KEYWORDS),
+            (ScenarioType.VN_BOND, self._BOND_KEYWORDS),
+            (ScenarioType.VN_DATA_LAW, self._DATA_LAW_KEYWORDS),
+            (ScenarioType.VN_DATA_PROTECTION, self._DP_KEYWORDS + self._SENSITIVE_KEYWORDS),
+        ):
+            if any(kw in text for kw in keywords if kw not in _GENERIC_KEYWORDS):
+                found.append(scenario)
+        if _contract_penalty_stated(text):
+            found.append(ScenarioType.VN_CONTRACT_PENALTY)
+        scenarios = list(dict.fromkeys(found))
+        return [s for s in scenarios if s != ScenarioType.UNKNOWN] or [ScenarioType.UNKNOWN]
 
-        is_sensitive = any(kw in text for kw in self._SENSITIVE_KEYWORDS)
-        data_type_biometric = any(kw in text for kw in [
-            "vân tay", "khuôn mặt", "sinh trắc", "biometric", "fingerprint",
-            "mống mắt", "iris", "adn", "dna", "giọng nói",
-        ])
-        data_type_location = any(kw in text for kw in [
-            "gps", "định vị", "location", "vị trí", "tọa độ",
-        ])
 
-        # Anti-hallucination: chỉ True khi có từ khoá TÍCH CỰC, không có từ khoá PHỦ ĐỊNH
-        _negative = ["chưa", "không có", "thiếu", "chưa thiết lập", "chưa có", "không thiết lập"]
-        _has_negative_before = lambda kws: any(
-            any(neg in text[max(0, text.find(kw)-20):text.find(kw)] for neg in _negative)
-            for kw in kws if kw in text
+# ── Shared helpers ─────────────────────────────────────────────────────────
+
+_NEGATIONS = frozenset({"không", "chưa", "thiếu", "chẳng"})
+# A measure switched off is not in place, before or after it: "đã tắt mã hóa", "ngưng phân quyền",
+# "mã hóa đã bị gỡ bỏ", "mã hóa tạm ngưng"; "vô hiệu hóa" is matched as a phrase.
+_UNDONE = frozenset({"tắt", "ngừng", "ngưng", "dừng", "gỡ", "bỏ"})
+_UNDONE_PHRASE = re.compile(r"\b(?:tắt|ngừng|ngưng|dừng|gỡ bỏ|vô hiệu|từ chối)\b")
+# Later in the sentence, words that leave a measure in doubt: refused, revoked, a draft, only part of it.
+_DOUBT_LATER = re.compile(
+    rf"{_UNDONE_PHRASE.pattern}|\b(?:bản nháp|dự thảo|mới chỉ|chưa hoàn (?:thành|tất)|chưa xong|một phần"
+    r"|thì chưa|còn lại chưa|hết hạn|hết hiệu lực)\b"
+)
+# Words that may sit between a measure and its switching off: "mã hóa đã bị tắt", "mã hóa tạm ngưng".
+_UNDONE_LEAD = frozenset({"đã", "bị", "tạm", "cũng", "đều", "vừa", "mới", "sau", "đó"})
+# Intention or obligation: the activity may not have happened yet.
+_INTENTIONS = frozenset({"cần", "phải", "nên", "sẽ", "muốn"})
+# A condition: the clause describes a case, not an event ("phạt 20% nếu lộ dữ liệu").
+_CONDITIONS = re.compile(r"\b(?:nếu|giả sử|trong trường hợp)\b")
+# Event markers: something happened ("nên bị hack", "đã chuyển"); an intention word before them is "so", not "should".
+_EVENT = frozenset({"bị", "đã"})
+_CLAUSE_BREAK = re.compile(r"[.,;:!?\n]|\b(?:nhưng|tuy nhiên|song)\b")
+# Negation words that do not negate the keyword: "không chỉ ... mà còn".
+_NOT_A_NEGATION = re.compile(r"\b(?:không|chưa|chẳng)\s+(?:chỉ|những)\b")
+# Readings too uncertain to call either way: "không ai ngoài admin ...", "không thể bị ...", "không cho ...".
+_UNSURE_NEGATION = re.compile(r"\bkhông\s+(?:ai|người nào|bên nào|thể|cho|để)\b")
+# Words a negation may follow and still negate the keyword: "phân quyền truy cập thì chưa có", including
+# the nouns that complete a measure ("phân quyền truy cập còn thiếu").
+_NEGATION_LEAD = frozenset(
+    {"thì", "còn", "hiện", "vẫn", "đều", "cũng", "hoàn", "toàn", "là", "truy", "cập", "dữ", "liệu", "hệ", "thống"}
+)
+# Words between a negation and a trigger that show the negation belongs to another verb.
+_SCOPE_BREAK = frozenset({"mà", "vì", "do", "nên", "rồi", "bị", "đã", "để"})
+
+AFFIRMED, NEGATED, UNSURE, IGNORED = "affirmed", "negated", "unsure", "ignored"
+
+
+def _reading(text: str, start: int, end: int, requirement: bool = True, span: int = 6) -> str:
+    """How the mention text[start:end] is used: affirmed, negated, unsure, or ignored.
+
+    Requirement facts (a measure in place: "phân quyền", "mã hóa", "kiểm toán") are read strictly: a
+    negation, or a "tắt/ngừng/gỡ bỏ", among the six syllables before the mention negates it; so does a
+    negation opening the rest of the clause ("phân quyền truy cập: chưa xây dựng", "mã hóa còn thiếu"); one
+    further along may belong to another verb, so the reading is unsure; "đang" (in progress) and a question
+    are unsure; an intention ("cần mã hóa") or a condition is ignored.
+
+    Trigger facts (an activity: "chuyển ra nước ngoài", "bị hack") are read for whether it may have
+    happened. A negation counts only when nothing between it and the mention moves it to another verb
+    ("không lưu trong nước mà chuyển sang Singapore", "chưa vá lỗi nên bị hack"); a passive event keyword
+    ("bị hack") is negated only right after the negation ("không bị hack"). A negation further back than
+    six syllables, or an intention, makes it unsure. A condition ("nếu lộ dữ liệu") is ignored. `span` is
+    how far back to look; a transfer often puts the verb far from the place.
+    """
+    before = _CLAUSE_BREAK.split(text[max(0, start - 15 * span) : start])[-1]
+    if _CONDITIONS.search(before):
+        return IGNORED
+    if _UNSURE_NEGATION.search(before):
+        return UNSURE
+    words = _NOT_A_NEGATION.sub(" ", before).split()[-span:]
+    near = words[-6:]
+    phrase = " ".join(near)
+
+    negation_at = max((i for i, w in enumerate(near) if w in _NEGATIONS), default=None)
+    if negation_at is not None:
+        between = near[negation_at + 1 :]
+        if requirement:
+            return NEGATED
+        if text[start:end].startswith(("bị ", "đã ")) and between:
+            return UNSURE
+        if _SCOPE_BREAK.intersection(between):
+            return UNSURE
+        return NEGATED
+    if requirement and (_UNDONE.intersection(near) or "vô hiệu" in phrase):
+        return NEGATED
+    if _NEGATIONS.intersection(words[:-6]):
+        return IGNORED if requirement else UNSURE
+    intention_at = max((i for i, w in enumerate(near) if w in _INTENTIONS), default=None)
+    if intention_at is not None and not (
+        _EVENT.intersection(near[intention_at + 1 :]) or text[start:end].startswith(("bị ", "đã "))
+    ):
+        return IGNORED if requirement else UNSURE
+    if not requirement:
+        return AFFIRMED
+    if "đang" in near[-3:]:
+        return UNSURE
+
+    rest = text[end : end + 80]
+    # "label: value" ("phân quyền truy cập: chưa"): the label may run a few more words past the keyword.
+    lead = re.match(r"[^.,;:!?\n]{0,15}?\s*[:\-–=]\s*", rest)
+    after = rest[lead.end() :] if lead else rest
+    clause = _CLAUSE_BREAK.split(after, maxsplit=1)[0]
+    # "về phân quyền truy cập, công ty chưa làm": the topic is stated, the verdict follows the comma.
+    if near and near[-1] == "về":
+        sentence = re.split(r"[.;!?\n]", after, maxsplit=1)[0]
+        return NEGATED if _NEGATIONS.intersection(_NOT_A_NEGATION.sub(" ", sentence).split()) else AFFIRMED
+    if re.match(r"[^.;\n]*?\bkhông\s*\?", after):
+        return UNSURE
+    tail = _NOT_A_NEGATION.sub(" ", clause)
+    if _UNSURE_NEGATION.search(tail):
+        return UNSURE
+    tail_words = tail.split()
+    for i, word in enumerate(tail_words):
+        if word in _UNDONE or (word == "vô" and tail_words[i + 1 : i + 2] == ["hiệu"]):
+            return NEGATED if all(w in _NEGATION_LEAD | _UNDONE_LEAD for w in tail_words[:i]) else UNSURE
+        if word == "đang" and all(w in _NEGATION_LEAD for w in tail_words[:i]):
+            return UNSURE  # "việc đánh giá tác động đang được thực hiện"
+        if word in _NEGATIONS:
+            if i and tail_words[i - 1] in ("để", "nên"):
+                return AFFIRMED  # a purpose or result: "mã hóa dữ liệu để không bị lộ"
+            if all(w in _NEGATION_LEAD for w in tail_words[:i]):
+                return NEGATED
+            return UNSURE
+    # Switched off, refused or only partly done later in the sentence ("có mã hóa, nhưng từ tháng 5 đã tắt cả
+    # hai", "đăng ký thuế đã bị từ chối", "đánh giá tác động mới chỉ là bản nháp"): not sure it is in place.
+    if _DOUBT_LATER.search(re.split(r"[.;!?\n]", after, maxsplit=1)[0]):
+        return UNSURE
+    return AFFIRMED
+
+
+def _readings(text: str, keywords: list[str] | tuple[str, ...], requirement: bool = True, span: int = 6) -> set[str]:
+    return {
+        _reading(text, m.start(), m.end(), requirement, span)
+        for kw in keywords
+        for m in re.finditer(re.escape(kw), text)
+    }
+
+
+def _stated(text: str, keywords: list[str] | tuple[str, ...]) -> bool | None:
+    """For requirement facts: False if any mention is negated, None if any is unsure or none is made, else True.
+
+    Any negation wins, so an unmet requirement is never hidden by another sentence that sounds fine.
+    """
+    readings = _readings(text, keywords)
+    if NEGATED in readings:
+        return False
+    if UNSURE in readings:
+        return None
+    return True if AFFIRMED in readings else None
+
+
+def _mentions(text: str, keywords: list[str] | tuple[str, ...], span: int = 6) -> bool:
+    """For trigger facts: True if any mention is affirmed or unsure, even when another is negated.
+
+    "Trước đây không chuyển dữ liệu ra nước ngoài; từ tháng 3 đã chuyển ra nước ngoài" describes a
+    transfer, so the checks for it apply. A trigger that may hold makes the engine ask rather than skip.
+    Not mentioned, only negated, or only under a condition is False.
+    """
+    return bool({AFFIRMED, UNSURE} & _readings(text, keywords, requirement=False, span=span))
+
+
+def _int_after(text: str, *patterns: str) -> int | None:
+    for pattern in patterns:
+        m = re.search(pattern, text)
+        if m:
+            return int(next(g for g in m.groups() if g is not None))
+    return None
+
+
+def _count(text: str) -> int | None:
+    counts = find_counts(text)
+    return counts[0].value if counts else None
+
+
+_BIOMETRIC = ("vân tay", "khuôn mặt", "sinh trắc", "biometric", "fingerprint", "mống mắt", "iris", "giọng nói")
+_LOCATION = ("gps", "định vị", "vị trí", "tọa độ", "location")
+_DP_CROSS_BORDER = (
+    "nước ngoài",
+    "xuyên biên giới",
+    "cross-border",
+    "ra ngoài lãnh thổ",
+    "offshore",
+    "singapore",
+    "aws",
+    "azure",
+    "gcp",
+    "google cloud",
+)
+# A named foreign country after a word that places the data there ("máy chủ ở Mỹ", "đối tác Trung Quốc",
+# "sang Mỹ hằng ngày"). A country name followed by a syllable that makes it a Vietnamese word or place is
+# not a country: "mỹ phẩm", "Mỹ Đình", "Lào Cai", "Đức Trọng", "pháp luật", "nhật ký". "Anh" and "Nga" are
+# common personal names, so only their long forms count.
+_COUNTRIES = (
+    "mỹ|hoa kỳ|trung quốc|nhật bản|nhật|hàn quốc|singapore|ấn độ|thái lan|malaysia|indonesia|philippines|úc|"
+    "châu âu|eu|vương quốc anh|nước anh|pháp|đức|hà lan|ireland|thụy sĩ|liên bang nga|nước nga|canada|"
+    "hồng kông|đài loan|campuchia|lào"
+)
+_NOT_A_COUNTRY_AFTER = (
+    "phẩm|đình|tho|thuật|lệ|hào|khê|xuyên|an|tân|phước|lộc|hạnh|hòa|hưng|thạnh|thuận|linh|nhân|nữ|vị|quan|"
+    "cai|trọng|thọ|phổ|cơ|luật|lý|chế|định|ký|thực|quang|kiều|giang|sơn|hải|minh|tiến|nhật"
+)
+_FOREIGN_PLACE = re.compile(
+    rf"\b(?:ở|tại|sang|qua|đến|tới|cho|của|đặt ở|đặt tại|đối tác|công ty|máy chủ|server|data center|"
+    rf"trung tâm dữ liệu)\s+(?:đối tác\s+|công ty\s+|máy chủ\s+)?(?:{_COUNTRIES})\b(?!\s+(?:{_NOT_A_COUNTRY_AFTER})\b)"
+)
+
+
+def _cross_border(text: str, keywords: tuple[str, ...]) -> bool:
+    """Trigger fact: data leaves Việt Nam, by a keyword or a named foreign country, read like any trigger."""
+    if _mentions(text, keywords, span=12):
+        return True
+    return any(
+        _reading(text, m.start(), m.end(), requirement=False, span=12) == AFFIRMED
+        for m in _FOREIGN_PLACE.finditer(text)
+    )
+
+
+_BREACH = (
+    "lộ dữ liệu",
+    "lộ thông tin",
+    "rò rỉ",
+    "data breach",
+    "bị tấn công",
+    "bị hack",
+    "tấn công mạng",
+    "sự cố bảo mật",
+    "sự cố vi phạm",
+    "bị xâm nhập",
+    "đánh cắp dữ liệu",
+    "mất dữ liệu",
+)
+
+
+# ── Fact extraction per scenario ───────────────────────────────────────────
+
+
+def extract_data_protection(text: str) -> DataProtectionFacts:
+    """Facts for Decree 356/2025 (personal data protection)."""
+    is_sensitive = _mentions(text, KeywordParser._SENSITIVE_KEYWORDS)
+    is_breach = _mentions(text, _BREACH)
+    count = _count(text)
+    notice_days = _int_after(
+        text,
+        r"(?:thông báo|báo cho|báo)[^.\d]{0,40}?(?:sau|trong vòng|trong|mất)\s*(\d+)\s*ngày(?!\s*làm)",
+        r"(\d+)\s*ngày\s*(?:sau|mới|thì)?\s*(?:mới\s*)?(?:thông báo|báo)",
+    )
+    notice_hours = _int_after(
+        text,
+        r"(?:thông báo|báo cho|báo)[^.\d]{0,40}?(?:sau|trong vòng|trong|mất)\s*(\d+)\s*(?:giờ|tiếng)",
+        r"(\d+)\s*(?:giờ|tiếng)\s*(?:sau|mới|thì)?\s*(?:mới\s*)?(?:thông báo|báo)",
+    )
+    if notice_hours is None and notice_days is not None:
+        notice_hours = notice_days * 24
+    if notice_hours is None and re.search(r"(?:thông báo|báo)\s*ngay", text):
+        notice_hours = 0
+    dossier_days = _int_after(
+        text,
+        r"(?:nộp|gửi|lập)\s+hồ sơ[^.\d]{0,50}?(?:sau|trong vòng|trong|mất)\s*(\d+)\s*ngày",
+        r"(\d+)\s*ngày[^.\d]{0,30}?(?:mới\s*)?(?:nộp|gửi|lập)\s*hồ sơ",
+    )
+    return DataProtectionFacts(
+        is_sensitive_data=is_sensitive,
+        has_access_control=_stated(
+            # Not bare "quyền truy cập": "nhân viên khác không có quyền truy cập" describes a restriction.
+            text,
+            ("phân quyền", "kiểm soát truy cập", "giới hạn truy cập", "access control", "rbac"),
+        ),
+        has_security_measures=_stated(
+            text, ("biện pháp bảo mật", "mã hóa", "mã hoá", "encrypt", "aes", "tls", "tường lửa", "firewall")
+        ),
+        is_cross_border=_cross_border(text, _DP_CROSS_BORDER),
+        dossier_days=dossier_days,
+        basic_subjects=None if is_sensitive else count,
+        sensitive_subjects=count if is_sensitive else None,
+        national_security_assessed=_stated(text, ("an ninh quốc gia",)),
+        is_breach=is_breach,
+        breach_location_or_biometric=is_breach and _mentions(text, _BIOMETRIC + _LOCATION),
+        breach_notice_hours=notice_hours if is_breach else None,
+        breach_retention_years=_int_after(
+            text, r"(?:lưu|giữ)[^.\d]{0,30}?(\d+)\s*năm", r"(\d+)\s*năm[^.\d]{0,10}?(?:lưu|giữ)"
+        ),
+    )
+
+
+def extract_data_law(text: str) -> DataLawFacts:
+    """Facts for Decree 165/2025 (important and core data)."""
+    return DataLawFacts(
+        is_cross_border=_cross_border(text, ("nước ngoài", "xuyên biên giới", "ra ngoài lãnh thổ", "cross-border")),
+        is_important_data=_mentions(text, ("dữ liệu quan trọng",)),
+        is_core_data=_mentions(text, ("dữ liệu cốt lõi",)),
+        impact_assessed=_stated(text, ("đánh giá tác động",)),
+        core_result_passed=_stated(text, ("kết quả đánh giá đạt", "đánh giá đạt")),
+    )
+
+
+_RETAIL_BUYERS = re.compile(
+    r"nhà đầu tư cá nhân(?!\s+chuyên nghiệp)|nhỏ lẻ|người dân|bán rộng rãi|không chuyên|không đủ điều kiện"
+    r"|không phải (?:là )?nhà đầu tư chuyên nghiệp"
+)
+# Buyers outside the qualified classes: "và người thân của giám đốc", "và bạn bè", "bán cho các hộ gia đình".
+_BUYER_NOUNS = (
+    r"(?:người|cá nhân|công chúng|bạn|hộ|gia đình|khách|thành viên|đối tác|cổ đông|nhân viên|cán bộ"
+    r"|nhà đầu tư(?![^,.;]{0,25}?(?:chuyên nghiệp|chiến lược)))\b"
+)
+_OTHER_BUYERS = re.compile(
+    rf"\b(?:(?:và|cùng|cũng như|lẫn)\s+(?:cả\s+|một số\s+|các\s+)?|bán cho\s+(?:cả\s+|một số\s+|các\s+)?){_BUYER_NOUNS}"
+)
+
+
+def extract_bond(text: str) -> BondFacts:
+    """Facts for Decree 200/2026 (private corporate bonds)."""
+    offering = _mentions(text, ("phát hành", "chào bán", "riêng lẻ"))
+    public_or_abroad = _mentions(text, ("ra công chúng", "thị trường quốc tế", "ra nước ngoài"))
+    professional = _stated(text, ("chuyên nghiệp",))
+    strategic = _stated(text, ("nhà đầu tư chiến lược",))
+    retail = any(
+        _reading(text, m.start(), m.end(), requirement=False) in (AFFIRMED, UNSURE)
+        for m in _RETAIL_BUYERS.finditer(text)
+    )
+    # Other buyers that may or may not qualify: the "only" facts cannot be True, and are not known to be False.
+    other_buyers = _mentions(text, ("người lao động", "cán bộ", "nhân viên", "khách hàng")) or any(
+        _reading(text, m.start(), m.end(), requirement=False) in (AFFIRMED, UNSURE)
+        for m in _OTHER_BUYERS.finditer(text)
+    )
+    if retail:
+        professional = professional_or_strategic = False
+    elif "cá nhân chuyên nghiệp" in text or other_buyers:
+        # Điểm d khoản 1 Điều 9 lets individual professional investors buy some bonds; that case is not modelled.
+        professional = professional_or_strategic = None
+    elif professional is True or strategic is True:
+        professional_or_strategic = True
+    elif professional is False and strategic is False:
+        professional_or_strategic = False
+    else:
+        professional_or_strategic = None
+    return BondFacts(
+        is_public_company=_mentions(text, ("công ty đại chúng",)),
+        is_private_offering=offering and not public_or_abroad,
+        # "chuyển đổi số" (digital transformation) is not a convertible bond.
+        is_convertible_or_warrant=_mentions(
+            text, ("trái phiếu chuyển đổi", "chuyển đổi thành cổ phiếu", "kèm chứng quyền", "chứng quyền")
+        ),
+        has_audited_financials=_stated(text, ("kiểm toán", "audit")),
+        professional_investors_only=professional,
+        professional_or_strategic_only=professional_or_strategic,
+        disclosure_days=_int_after(
+            text,
+            r"công bố[^.\d]{0,50}?(?:sau|trong vòng|trong|mất)\s*(\d+)\s*ngày",
+            r"(\d+)\s*ngày[^.\d]{0,30}?(?:mới\s*)?công bố",
+        ),
+    )
+
+
+_DATE = r"(\d{1,2})\s*(?:/|-|\s+tháng\s+)\s*(\d{1,2})(?:\s*(?:/|-|\s+năm\s+)\s*(\d{4}))?\b"
+# "ngoại trừ thuế GTGT tháng 5", ", riêng thuế TNDN", ", trừ tháng 5"; not "đã trừ thuế đầu vào" or "khấu trừ".
+_TAX_EXCEPTION = re.compile(r"\bngoại (?:trừ|lệ)\b|[,;]\s*(?:riêng|trừ)\b|\btrừ (?:tháng|quý|kỳ|khoản)\b")
+_PAID_ON = re.compile(
+    rf"(?<!hạn )\b(?:nộp|đóng)(?![^.,;\d]{{0,25}}?(?:tờ khai|hồ sơ))[^.,;\d]{{0,25}}?(?:ngày\s*)?{_DATE}"
+)
+_DUE_ON = re.compile(rf"\bhạn(?: nộp| chót)?[^.,;\d]{{0,25}}?(?:ngày\s*)?{_DATE}")
+
+
+def _days_after(paid: re.Match[str], due: re.Match[str]) -> int | None:
+    """Days from the deadline to the payment; a deadline in late December paid in January crosses the year."""
+    try:
+        if paid.group(3) and due.group(3):
+            d1 = date(int(paid.group(3)), int(paid.group(2)), int(paid.group(1)))
+            return (d1 - date(int(due.group(3)), int(due.group(2)), int(due.group(1)))).days
+        delta = (
+            date(2001, int(paid.group(2)), int(paid.group(1))) - date(2001, int(due.group(2)), int(due.group(1)))
+        ).days
+    except ValueError:
+        return None
+    if delta < -180:
+        return delta + 365
+    if delta > 180:
+        return delta - 365
+    return delta
+
+
+def extract_tax_mgmt(text: str) -> TaxMgmtFacts:
+    """Facts for Decree 252/2026 (tax administration: payment deadline)."""
+    days_late = _int_after(
+        text,
+        r"(?:chậm|trễ|quá hạn|muộn)[^.\d]{0,25}?(\d+)\s*ngày",
+        r"sau (?:thời )?hạn[^.\d]{0,10}?(\d+)\s*ngày",
+        r"(\d+)\s*ngày\s*(?:chậm|trễ|quá hạn|sau hạn|sau thời hạn)",
+    )
+    late = days_late is not None and days_late > 0
+    late = late or _mentions(
+        text,
+        (
+            "chậm nộp",
+            "nộp chậm",
+            "nộp trễ",
+            "nộp muộn",
+            "quá hạn nộp",
+            "nộp sau hạn",
+            "nộp sau thời hạn",
+            "đóng chậm",
+            "đóng trễ",
+            "đóng muộn",
+        ),
+    )
+    # Dates: "nộp ngày 25/4, hạn là 20/4" is five days late.
+    paid_on, due_on = _PAID_ON.search(text), _DUE_ON.search(text)
+    if paid_on and due_on and paid_on.start(1) != due_on.start(1):
+        delta = _days_after(paid_on, due_on)
+        if delta is not None and delta > 0:
+            late = True
+            days_late = days_late if days_late is not None else delta
+    # "nộp thuế TNCN cho nhân viên đúng hạn"; filing a return on time ("nộp tờ khai đúng hạn") is not paying.
+    on_time = (
+        re.search(r"(?:nộp|đóng)(?![^.,;]{0,40}?(?:tờ khai|hồ sơ))[^.,;]{0,40}?đúng (?:hạn|thời hạn)", text) is not None
+    )
+    # "đúng hạn, ngoại trừ thuế GTGT tháng 5": an exception the text does not settle.
+    if on_time and _TAX_EXCEPTION.search(text):
+        on_time = False
+    # Tax not paid at all ("vẫn chưa nộp", "không nộp thuế"): "đúng hạn" elsewhere in the text says nothing.
+    if re.search(
+        r"\b(?:chưa|không|vẫn chưa|chưa hề)\s+(?:đóng|nộp)\b(?!\s+(?:tờ khai|hồ sơ|chậm|trễ|muộn|sau|quá))", text
+    ):
+        on_time = False
+    # Late wins over on time: "nộp thuế đúng hạn, riêng thuế GTGT tháng 5 nộp trễ" is a late payment.
+    if days_late is None and on_time and not late:
+        days_late = 0
+    paid_late = True if late else (False if on_time else None)
+    is_payment = _mentions(
+        text, ("nộp thuế", "đóng thuế", "chậm nộp", "nộp chậm", "nợ thuế", "tiền thuế", "thời hạn nộp")
+    )
+    is_payment = is_payment or late or re.search(r"\bthuế\b[^.,;()]{0,40}\bnộp\b", text) is not None
+    return TaxMgmtFacts(is_tax_payment=is_payment, days_late=days_late, paid_late=paid_late)
+
+
+def extract_tax_register(text: str) -> TaxRegisterFacts:
+    """Facts for Circular 90/2026 and Decree 252/2026 (tax registration)."""
+    # Khoản 3 Điều 6 NĐ 252 (10 working days) covers taxpayers registering directly with the tax office. An
+    # enterprise with a business registration certificate registers through the one-stop mechanism (khoản 2)
+    # and follows the business-registration deadline, so it is not this check's case.
+    # "giấy phép kinh doanh" is what people call the business registration certificate.
+    one_stop = _mentions(
+        text,
+        ("giấy chứng nhận đăng ký doanh nghiệp", "đăng ký doanh nghiệp", "giấy phép kinh doanh", "một cửa liên thông"),
+    )
+    # The cases of điểm a khoản 3: a licence to be set up and operate (a.1), no business registration (a.2),
+    # a foreign contractor declaring directly (a.3). A building permit or a domestic contractor is not one.
+    direct = _mentions(
+        text,
+        (
+            "giấy phép thành lập",
+            "giấy phép hoạt động",
+            "quyết định thành lập",
+            "nhà thầu nước ngoài",
+            "nhà thầu phụ nước ngoài",
+            "trực tiếp với cơ quan thuế",
+            "không thuộc diện đăng ký kinh doanh",
+            "khai trương hoạt động chi nhánh",
+        ),
+    )
+    change = _mentions(text, ("thay đổi thông tin", "cập nhật thông tin", "đăng ký thay đổi", "bổ sung thông tin"))
+    if one_stop or change:
+        first = False  # the one-stop deadline, or a change of information, is not this check's case
+    elif _mentions(text, ("lần đầu",)):
+        first = True if direct else None
+    else:
+        # A licensed or foreign-contractor taxpayer may be registering for the first time without saying so.
+        first = None if direct else False
+    late = _stated(text, ("trễ hạn", "quá hạn", "chậm đăng ký", "đăng ký muộn", "đăng ký trễ"))
+    if late is None and re.search(r"đăng ký[^.]{0,20}đúng (?:hạn|thời hạn)", text):
+        late = False
+    return TaxRegisterFacts(
+        is_foreign_supplier=_mentions(
+            text,
+            (
+                "nhà cung cấp nước ngoài",
+                "tổ chức nước ngoài",
+                "công ty nước ngoài",
+                "doanh nghiệp nước ngoài",
+                "foreign supplier",
+            ),
+        ),
+        all_revenue_withheld=_withheld_in_full(text),
+        has_registered=_stated(text, ("đăng ký thuế", "mã số thuế", "mst", "đã đăng ký")),
+        is_first_registration=first,
+        registration_working_days=_int_after(text, r"(\d+)\s*ngày làm việc"),
+        registration_calendar_days=_int_after(text, r"(?:sau|mất|trong)\s*(\d+)\s*ngày(?!\s*làm)"),
+        registration_late=late,
+    )
+
+
+def _withheld_in_full(text: str) -> bool | None:
+    """The exemption needs "toàn bộ doanh thu" withheld; part of it is not enough, and plain "nộp thay" is unsure."""
+    withheld = _stated(text, ("khấu trừ, nộp thay", "khấu trừ và nộp thay", "nộp thay"))
+    if withheld is False:
+        return False
+    if re.search(r"một phần|phần lớn|một số|chưa toàn bộ|không toàn bộ", text) and _mentions(text, ("nộp thay",)):
+        return False  # only part of the revenue is withheld (checked before "một phần" makes the reading unsure)
+    if withheld is None:
+        return None
+    # "toàn bộ doanh thu" itself, not "toàn bộ hợp đồng", and not narrowed ("từ quảng cáo", "trừ ...").
+    whole = re.search(r"toàn bộ doanh thu(?:\s+(?:phát sinh\s+)?tại việt nam)?", text)
+    if (
+        whole is None
+        or re.match(r"\s+từ\b", text[whole.end() :])
+        or re.search(r"(?<!khấu )\btrừ\b", text[whole.end() :])
+    ):
+        return None
+    return True
+
+
+_PENALTY_FIGURE_IN_CLAUSE = 60
+# Percentages are read to the end of the clause, however long ("5% ... (mức này có thể điều chỉnh lên 12%)").
+_PENALTY_CLAUSE_MAX = 240
+# A rate that repeats ("0,5% mỗi ngày", "5% cho mỗi lần vi phạm") has no total the text states: leave it open.
+_RECURRING = re.compile(
+    r"[^.;,]{0,45}?(?:,\s*(?:tính|áp dụng|cộng)[^.;,]{0,20}?)?(?:\bmỗi\b|\btừng\b|\btheo (?:từng |số )?(?:ngày|lần|tuần|tháng)\b|\bmột ngày\b"
+    r"|\btrên (?:mỗi )?ngày\b|\bcộng dồn\b|\b(?:hằng|hàng) (?:ngày|tuần|tháng)\b|/\s*(?:ngày|lần)\b|\bgấp\b)"
+)
+# A penalty clause ends at a sentence break or where damages start ("và bồi thường thiệt hại 200 triệu"). It
+# does not end at "nhưng": "phạt 50 triệu, nhưng tái phạm là 150 triệu" still states a 150 million penalty.
+_PENALTY_CLAUSE_END = re.compile(r"\.(?:\s|$)|[;\n]|\bbồi thường\b")
+_PENALTY_TURN = re.compile(r"\b(?:nhưng|tuy nhiên)\b")
+# A ceiling on the penalty ("nhưng không quá 100 triệu") is not the penalty itself.
+_PENALTY_CAP = re.compile(r"\b(?:không quá|tối đa|không vượt quá)\s*(?:là\s*)?$")
+
+
+_BREACHED_LINK = re.compile(r"\s*(?:(?:có\s+)?trị giá|là|bằng|:)?\s*")
+
+
+def _before_turn(text: str, lo: int, hi: int) -> int:
+    """After "nhưng" a penalty clause goes on only for a further penalty ("nhưng tái phạm là 150 triệu"), not for
+    a cap or an unrelated sum ("nhưng bên mua đã tạm ứng 300 triệu"). A later "phạt" opens its own clause."""
+    turn = _PENALTY_TURN.search(text, lo, hi)
+    if turn and not re.search(r"tái phạm|phạt", text[turn.end() : hi]):
+        return turn.start()
+    return hi
+
+
+def extract_contract_penalty(text: str) -> ContractPenaltyFacts:
+    """Facts for Article 301 of the 2005 Commercial Law (penalty cap).
+
+    Contract value: the amount right after "trị giá"/"giá trị" (not "giá trị phần ... bị vi phạm"), else the
+    first amount that is not a penalty figure. Penalty: every "phạt" clause that is not directly negated
+    counts and the largest figure wins, so an over-cap clause is never hidden by a smaller one.
+    """
+    amounts = find_amounts(text)
+    breached_anchor = re.search(r"(?:giá trị\s*)?phần[^.\d]{0,30}?bị vi phạm", text)
+    breached_amt = (
+        # Only an amount right after the anchor or after "trị giá/là/:": in "5% giá trị phần bị vi phạm + 50 triệu"
+        # the 50 million is a second penalty, not the breached value.
+        next(
+            (
+                a
+                for a in amounts
+                if a.start >= breached_anchor.end() and _BREACHED_LINK.fullmatch(text[breached_anchor.end() : a.start])
+            ),
+            None,
+        )
+        if breached_anchor
+        else None
+    )
+    value_amt = None
+    for anchor in re.finditer(r"trị giá|giá trị", text):
+        if breached_anchor and breached_anchor.start() <= anchor.start() < breached_anchor.end():
+            continue
+        value_amt = next((a for a in amounts if anchor.end() <= a.start <= anchor.end() + 25), None)
+        if value_amt:
+            break
+
+    windows = []
+    clauses = []  # the whole clause of each penalty mention, for percentages and repeating rates
+    for m in re.finditer("phạt", text):
+        if _NEGATED_BEFORE.search(text, 0, m.start()):
+            continue
+        clause_end = _PENALTY_CLAUSE_END.search(text, m.end(), m.end() + _PENALTY_CLAUSE_MAX)
+        clause_hi = _before_turn(text, m.end(), clause_end.start() if clause_end else m.end() + _PENALTY_CLAUSE_MAX)
+        clauses.append((m.end(), clause_hi))
+        windows.append((m.end(), min(clause_hi, m.end() + _PENALTY_FIGURE_IN_CLAUSE)))
+    penalty_amounts = [
+        a
+        for a in amounts
+        if a not in (value_amt, breached_amt)
+        and any(lo <= a.start <= hi for lo, hi in windows)
+        and not _PENALTY_CAP.search(text, 0, a.start)
+    ]
+    pct_breached: list[Fraction] = []
+    pct_contract: list[Fraction] = []
+    for lo, hi in clauses:
+        for p in _PERCENT_RE.finditer(text, lo, hi):
+            pct = Fraction(p.group(1).replace(",", "."))
+            basis = text[p.end() : p.end() + 45]
+            (pct_breached if re.search(r"phần[^.]{0,30}vi phạm|bị vi phạm", basis) else pct_contract).append(pct)
+    figures = [p.end() for lo, hi in clauses for p in _PERCENT_RE.finditer(text, lo, hi)]
+    figures += [a.end for a in penalty_amounts]
+    if any(_RECURRING.match(text, end) for end in figures):
+        penalty_amounts, pct_breached, pct_contract = [], [], []
+    if value_amt is None:
+        value_amt = next(
+            (
+                a
+                for a in amounts
+                if a not in penalty_amounts and a != breached_amt and not _PENALTY_CAP.search(text, 0, a.start)
+            ),
+            None,
         )
 
-        _access_kws = ["phân quyền", "access control", "rbac", "giới hạn truy cập", "quyền truy cập"]
-        _access_positive = any(kw in text for kw in _access_kws)
-        _access_negated = _has_negative_before(_access_kws)
-        has_access_ctrl = _access_positive and not _access_negated
-
-        _sec_kws = ["mã hóa", "encrypt", "aes", "tls", "ssl", "firewall", "bảo mật", "security measures"]
-        has_security = any(kw in text for kw in _sec_kws)
-
-        is_cross_border = any(kw in text for kw in [
-            "aws", "azure", "gcp", "google cloud", "máy chủ nước ngoài",
-            "offshore", "nước ngoài", "cross-border", "singapore", "chuyển ra nước ngoài",
-            "lưu trữ nước ngoài", "server nước ngoài",
-        ])
-
-        # Số ngày nộp hồ sơ — nhiều pattern hơn
-        dossier_days = 999
-        day_match = re.search(
-            r"(?:sau|trong|nộp hồ sơ sau|hồ sơ sau)\s*(\d+)\s*ngày", text
-        ) or re.search(
-            r"(\d+)\s*ngày\s*(?:sau|kể từ|từ khi|nộp|hồ sơ)", text
-        )
-        if day_match:
-            dossier_days = int(day_match.group(1))
-        elif any(kw in text for kw in ["đã nộp hồ sơ", "nộp đúng hạn", "đã hoàn thành hồ sơ", "nộp ngay"]):
-            dossier_days = 0
-
-        # Số bản ghi
-        basic_count = 0
-        sensitive_count = 0
-        count_matches = re.findall(r"([\d,\.]+)\s*(?:bản ghi|người dùng|khách hàng|nhân viên|record|user|người)", text)
-        if count_matches:
-            counts = [int(m.replace(",", "").replace(".", "")) for m in count_matches if m.replace(",", "").replace(".", "").isdigit()]
-            if counts:
-                if is_sensitive:
-                    sensitive_count = counts[0]
-                else:
-                    basic_count = counts[0]
-
-        ns_assessed = any(kw in text for kw in [
-            "đánh giá an ninh quốc gia", "national security assessment", "an ninh quốc gia",
-        ])
-
-        is_breach = any(kw in text for kw in [
-            "lộ dữ liệu", "rò rỉ", "data breach", "bị tấn công", "bị hack",
-            "mất dữ liệu", "tấn công mạng", "unauthorized access", "sự cố bảo mật",
-            "bị xâm nhập", "đánh cắp dữ liệu",
-        ])
-
-        notice_hours = 999
-        if is_breach:
-            # Pattern: "thông báo sau X giờ" hoặc "X giờ sau đó thông báo"
-            hour_match = re.search(
-                r"(?:thông báo sau|sau|báo cáo sau)\s*(\d+)\s*(?:giờ|tiếng|hours?)", text
-            ) or re.search(
-                r"(\d+)\s*(?:giờ|tiếng|hours?)\s*(?:sau|thông báo|notify|report)", text
-            )
-            if hour_match:
-                notice_hours = int(hour_match.group(1))
-            elif any(kw in text for kw in ["thông báo ngay", "thông báo trong vòng 24", "báo ngay"]):
-                notice_hours = 24
-
-        retention_match = re.search(
-            r"(\d+)\s*năm\s*(?:lưu|giữ|bảo quản|retain|lưu trữ)"
-            r"|(?:lưu trữ|giữ|lưu)\s*(?:trong|tối thiểu)?\s*(\d+)\s*năm",
-            text
-        )
-        if retention_match:
-            retention_years = int(retention_match.group(1) or retention_match.group(2))
-        else:
-            retention_years = 0
-
-        return ParsedVNDataProtection(
-            is_sensitive_data=is_sensitive,
-            data_type_location=data_type_location,
-            data_type_biometric=data_type_biometric,
-            has_access_control=has_access_ctrl,
-            has_security_measures=has_security,
-            is_cross_border=is_cross_border,
-            dossier_submitted_days=dossier_days,
-            basic_record_count=basic_count,
-            sensitive_record_count=sensitive_count,
-            national_security_assessed=ns_assessed,
-            is_breach=is_breach,
-            breach_notice_hours=notice_hours,
-            breach_retention_years=retention_years,
-            description=user_input[:150],
-            confidence=0.75,
-            raw_input=user_input,
-        )
-
-    def parse_vn_data_law(self, user_input: str) -> ParsedVNDataLaw:
-        """NghiDinh_165_2025.md — Luật Dữ liệu."""
-        text = user_input.lower()
-        return ParsedVNDataLaw(
-            is_important_data=any(kw in text for kw in [
-                "dữ liệu quan trọng", "dữ liệu cốt lõi", "hạ tầng quan trọng", "an ninh quốc gia",
-            ]),
-            is_core_data="dữ liệu cốt lõi" in text,
-            is_stored_domestically=any(kw in text for kw in [
-                "lưu tại việt nam", "máy chủ trong nước", "data center việt nam", "lưu nội địa",
-            ]),
-            has_data_governance=any(kw in text for kw in [
-                "quản trị dữ liệu", "data governance", "chính sách dữ liệu",
-            ]),
-            has_audit_mechanism=any(kw in text for kw in [
-                "kiểm toán", "audit", "nhật ký", "log hệ thống",
-            ]),
-            is_shared_to_foreign=any(kw in text for kw in [
-                "chia sẻ nước ngoài", "cung cấp cho nước ngoài", "foreign", "quốc tế",
-            ]),
-            foreign_share_approved=any(kw in text for kw in [
-                "đã được phê duyệt", "được chấp thuận", "có giấy phép",
-            ]),
-            description=user_input[:150],
-            confidence=0.75,
-            raw_input=user_input,
-        )
-
-    def parse_vn_bond(self, user_input: str) -> ParsedVNBond:
-        """NghiDinh_200_2026.md — Trái phiếu doanh nghiệp."""
-        text = user_input.lower()
-        amount_match = re.search(r"([\d,\.]+)\s*(?:tỷ|triệu|billion|million)", text)
-        amount = 0.0
-        if amount_match:
-            val = float(amount_match.group(1).replace(",", ""))
-            amount = val if "tỷ" in text[amount_match.start():amount_match.end()+5] else val / 1000
-
-        disc_match = re.search(r"(\d+)\s*ngày\s*(?:sau|công bố|thông báo)", text)
-        disc_days = int(disc_match.group(1)) if disc_match else 999
-
-        # Anti-hallucination: kiểm tra phủ định trước khi set True
-        _negative = ["chưa", "không", "thiếu", "chưa được", "chưa có"]
-        def _has_neg(kws: list[str]) -> bool:
-            return any(
-                any(neg in text[max(0, text.find(kw)-15):text.find(kw)] for neg in _negative)
-                for kw in kws if kw in text
-            )
-
-        _audit_kws = ["kiểm toán", "audit", "bctc"]
-        _audit_positive = any(kw in text for kw in _audit_kws)
-        _audit_negated = _has_neg(_audit_kws)
-        has_audited = _audit_positive and not _audit_negated
-
-        return ParsedVNBond(
-            is_issuance=any(kw in text for kw in ["phát hành", "chào bán", "issuance"]),
-            is_domestic=not any(kw in text for kw in ["quốc tế", "international", "nước ngoài"]),
-            has_audited_financial=has_audited,
-            meets_equity_requirement=any(kw in text for kw in ["đủ vốn", "vốn chủ sở hữu đáp ứng", "đáp ứng điều kiện vốn"]),
-            has_payment_guarantee=any(kw in text for kw in ["bảo lãnh", "tài sản đảm bảo", "guarantee"]),
-            disclosure_done=any(kw in text for kw in ["đã công bố", "công bố thông tin", "disclosure"]),
-            disclosure_days=disc_days,
-            sold_to_professional_investors_only=any(kw in text for kw in [
-                "nhà đầu tư chuyên nghiệp", "professional investor",
-            ]),
-            issuance_amount_billion_vnd=amount,
-            description=user_input[:150],
-            confidence=0.75,
-            raw_input=user_input,
-        )
-
-    def parse_vn_tax_mgmt(self, user_input: str) -> ParsedVNTaxMgmt:
-        """NghiDinh_252_2026.md — Quản lý Thuế."""
-        text = user_input.lower()
-
-        tax_type = "other"
-        if any(kw in text for kw in ["thuế tndn", "thuế thu nhập doanh nghiệp"]):
-            tax_type = "income_tax"
-        elif any(kw in text for kw in ["thuế gtgt", "thuế giá trị gia tăng", "vat"]):
-            tax_type = "vat"
-        elif any(kw in text for kw in ["thuế tncn", "thu nhập cá nhân", "personal income"]):
-            tax_type = "personal_income"
-        elif any(kw in text for kw in ["xuất khẩu", "nhập khẩu", "hải quan", "customs"]):
-            tax_type = "export_import"
-
-        overdue_match = re.search(
-            r"(\d+)\s*ngày\s*(?:chậm|quá hạn|trễ)"
-            r"|(?:chậm|trễ|quá hạn)\s*(\d+)\s*ngày",
-            text
-        )
-        if overdue_match:
-            days_overdue = int(overdue_match.group(1) or overdue_match.group(2))
-        else:
-            days_overdue = 0
-
-        def parse_vietnamese_tax_amounts(t: str):
-            refund_amount = 0.0
-            debt_amount = 0.0
-            t_clean = t.lower().replace('.', '').replace(',', '')
-            
-            refund_match = re.search(r'(?:hoàn\s+thuế|hoàn|đề\s+nghị\s+hoàn)\s*(?:gtgt\s*)?(\d+)\s*(triệu|tỷ|đ|đồng|vnd)?', t_clean)
-            if refund_match:
-                val = int(refund_match.group(1))
-                unit = refund_match.group(2)
-                if unit == 'tỷ':
-                    refund_amount = float(val * 1000)
-                elif unit == 'triệu' or not unit:
-                    refund_amount = float(val // 1000000 if val >= 1000000 else val)
-            
-            debt_match = re.search(r'(?:nợ\s+thuế|nợ|chưa\s+thanh\s+toán|nợ\s+chưa\s+thanh\s+toán)\s*(?:là\s*)?(\d+)\s*(triệu|tỷ|đ|đồng|vnd)?', t_clean)
-            if debt_match:
-                val = int(debt_match.group(1))
-                unit = debt_match.group(2)
-                if unit == 'tỷ':
-                    debt_amount = float(val * 1000)
-                elif unit == 'triệu' or not unit:
-                    debt_amount = float(val // 1000000 if val >= 1000000 else val)
-                    
-            return refund_amount, debt_amount
-
-        refund_amt, debt_amt = parse_vietnamese_tax_amounts(text)
-
-        return ParsedVNTaxMgmt(
-            tax_type=tax_type,
-            declaration_on_time=any(kw in text for kw in ["kê khai đúng hạn", "nộp đúng hạn kê khai"]),
-            payment_on_time=any(kw in text for kw in ["nộp đúng hạn", "thanh toán đúng hạn"]) and days_overdue == 0,
-            days_overdue=days_overdue,
-            is_refund_request=any(kw in text for kw in ["hoàn thuế", "refund", "xin hoàn"]),
-            refund_amount_million_vnd=refund_amt,
-            under_inspection=any(kw in text for kw in ["kiểm tra thuế", "thanh tra thuế", "đang bị kiểm tra"]),
-            has_tax_debt=any(kw in text for kw in ["nợ thuế", "chậm nộp", "tax debt"]) or debt_amt > 0,
-            tax_debt_million_vnd=debt_amt,
-            description=user_input[:150],
-            confidence=0.75,
-            raw_input=user_input,
-        )
-
-    def parse_vn_tax_register(self, user_input: str) -> ParsedVNTaxRegister:
-        """ThongTu_90_2026_DangKyThue.md — Đăng ký Thuế."""
-        text = user_input.lower()
-
-        action_type = "register"
-        if any(kw in text for kw in ["cập nhật", "thay đổi thông tin", "update"]):
-            action_type = "update"
-        elif any(kw in text for kw in ["tạm ngừng", "suspend"]):
-            action_type = "suspend"
-        elif any(kw in text for kw in ["chấm dứt", "terminate", "đóng mst"]):
-            action_type = "terminate"
-        elif any(kw in text for kw in ["nhà cung cấp nước ngoài", "foreign supplier", "ncc nước ngoài"]):
-            action_type = "foreign_supplier"
-
-        overdue_match = re.search(r"(\d+)\s*ngày\s*(?:chậm|quá hạn|trễ)\s*(?:đăng ký)?", text)
-        days_overdue = int(overdue_match.group(1)) if overdue_match else 0
-
-        # Phát hiện nhà cung cấp nước ngoài / sàn TMĐT
-        is_foreign_supplier = any(kw in text for kw in [
-            "nhà cung cấp nước ngoài", "foreign supplier", "ncc ngoại",
-            "shopee", "tiktok", "facebook", "google", "netflix", "amazon",
-            "nền tảng số nước ngoài", "công ty nước ngoài",
-        ])
-        is_ecommerce_platform = any(kw in text for kw in [
-            "sàn tmđt", "sàn thương mại điện tử", "e-commerce platform", "khai thay",
-            "shopee", "tiktok shop", "lazada",
-        ])
-
-        # Xác định has_tax_code:
-        # - "cần đăng ký", "đang đăng ký", "nộp hồ sơ đăng ký", "tiến hành đăng ký"
-        #   → Tuân thủ đúng quy trình = có MST (đang trong quá trình hợp lệ)
-        # - "chưa có mst", "chưa đăng ký", "không đăng ký", "từ chối đăng ký"
-        #   → Vi phạm = không có MST
-        # - "đã có mst", "có mã số thuế" → đã có rồi
-        violation_keywords = ["chưa có mst", "chưa đăng ký", "không đăng ký",
-                              "từ chối đăng ký", "bỏ qua đăng ký", "không có mã số thuế"]
-        compliance_keywords = ["cần đăng ký", "đang đăng ký", "nộp hồ sơ đăng ký",
-                               "tiến hành đăng ký", "thực hiện đăng ký", "đăng ký mã số thuế",
-                               "đã có mst", "có mã số thuế", "mst hiện tại"]
-
-        if any(kw in text for kw in violation_keywords) or days_overdue > 0:
-            has_tax_code = False  # Vi phạm rõ ràng
-        elif any(kw in text for kw in compliance_keywords):
-            has_tax_code = True   # Đang tuân thủ quy trình
-        else:
-            has_tax_code = any(kw in text for kw in ["đã có mst", "có mã số thuế", "mst hiện tại"])
-
-        return ParsedVNTaxRegister(
-            action_type=action_type,
-            has_tax_code=has_tax_code,
-            is_foreign_supplier=is_foreign_supplier,
-            is_ecommerce_platform=is_ecommerce_platform,
-            registration_days_overdue=days_overdue,
-            update_on_time=any(kw in text for kw in ["cập nhật đúng hạn", "thay đổi đúng hạn"]) and days_overdue == 0,
-            description=user_input[:150],
-            confidence=0.75,
-            raw_input=user_input,
-        )
+    value = value_amt.vnd if value_amt else None
+    breached = breached_amt.vnd if breached_amt else None
+    if breached is None and value is not None and re.search(r"toàn bộ (?:hợp đồng|nghĩa vụ)", text):
+        breached = value
+    penalty = max((a.vnd for a in penalty_amounts), default=None)
+    if penalty is None and not pct_breached and not pct_contract and "phạt" in text and not windows:
+        penalty = 0  # every penalty mention is negated: "không phạt", "không có điều khoản phạt"
+    return ContractPenaltyFacts(
+        contract_value_vnd=value,
+        breached_value_vnd=breached,
+        penalty_vnd=penalty,
+        penalty_percent_of_breached=float(max(pct_breached)) if pct_breached else None,
+        penalty_percent_of_contract=float(max(pct_contract)) if pct_contract and penalty is None else None,
+    )
 
 
-    def explain_result(self, original_request: str, status: str, violations: list) -> str:
-        """Tạo báo cáo Audit Trail bằng tiếng Việt (không dùng ANSI — dành cho UI web)."""
-        text = original_request.lower()
-        is_compliant = status == "SAT"
+_EXTRACTORS = {
+    ScenarioType.VN_DATA_PROTECTION: extract_data_protection,
+    ScenarioType.VN_DATA_LAW: extract_data_law,
+    ScenarioType.VN_BOND: extract_bond,
+    ScenarioType.VN_TAX_MGMT: extract_tax_mgmt,
+    ScenarioType.VN_TAX_REGISTER: extract_tax_register,
+    ScenarioType.VN_CONTRACT_PENALTY: extract_contract_penalty,
+}
 
-        if any(kw in text for kw in self._BOND_KEYWORDS):
-            law_ref = "Nghị định 200/2026/NĐ-CP (Trái phiếu doanh nghiệp)"
-            scenario = "Phát hành / giao dịch trái phiếu doanh nghiệp"
-        elif any(kw in text for kw in self._TAX_REGISTER_KEYWORDS):
-            law_ref = "Thông tư 90/2026/TT-BTC (Đăng ký thuế)"
-            scenario = "Đăng ký / thay đổi mã số thuế"
-        elif any(kw in text for kw in self._TAX_MGMT_KEYWORDS):
-            law_ref = "Nghị định 252/2026/NĐ-CP (Quản lý thuế)"
-            scenario = "Kê khai / nộp / hoàn thuế"
-        elif any(kw in text for kw in self._DATA_LAW_KEYWORDS):
-            law_ref = "Nghị định 165/2025/NĐ-CP (Luật Dữ liệu)"
-            scenario = "Xử lý / lưu trữ / chia sẻ dữ liệu quan trọng"
-        elif any(kw in text for kw in ["lộ", "rò rỉ", "breach", "hack"]):
-            law_ref = "Nghị định 356/2025/NĐ-CP (Bảo vệ dữ liệu cá nhân)"
-            scenario = "Xử lý sự cố vi phạm dữ liệu"
-        elif any(kw in text for kw in ["vân tay", "khuôn mặt", "sinh trắc"]):
-            law_ref = "Nghị định 356/2025/NĐ-CP (Bảo vệ dữ liệu cá nhân)"
-            scenario = "Xử lý dữ liệu sinh trắc học"
-        elif any(kw in text for kw in ["gps", "định vị", "location"]):
-            law_ref = "Nghị định 356/2025/NĐ-CP (Bảo vệ dữ liệu cá nhân)"
-            scenario = "Xử lý dữ liệu định vị"
-        else:
-            law_ref = "Nghị định / Thông tư liên quan (NĐ356, NĐ165, NĐ200, NĐ252, TT90)"
-            scenario = "Hoạt động doanh nghiệp cần kiểm chứng pháp lý"
 
-        lines: list[str] = [
-            "🛡️ TRUSTAGENT — BÁO CÁO KIỂM CHỨNG",
-            "",
-            "1) Thông tin hoạt động",
-            f"   • Nội dung: {scenario}",
-            f"   • Khung pháp lý: {law_ref}",
-            "",
-            "2) Kết quả kiểm chứng (Z3)",
+# ── Parser front door ──────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class ParseOutcome:
+    scenario: ScenarioType
+    facts: BaseModel | None
+    extraction_mode: str  # "keyword" | "llm"
+    llm_confidence: float | None = None
+    # In LLM mode, the keyword parser's own facts: an LLM-only fact may not turn a result compliant.
+    keyword_facts: BaseModel | None = None
+
+
+class _LLMAnswer(BaseModel):
+    scenario_type: ScenarioType
+    facts: dict = Field(default_factory=dict)
+    confidence: float = Field(ge=0.0, le=1.0)
+
+
+@dataclass(frozen=True)
+class _Proposal:
+    scenario: ScenarioType
+    facts: BaseModel | None
+    confidence: float
+
+
+_KEYWORD = KeywordParser()
+
+_LLM_SYSTEM = (
+    "Bạn trích xuất dữ kiện từ mô tả hoạt động doanh nghiệp. KHÔNG kết luận tuân thủ hay vi phạm. "
+    "Chỉ điền trường khi câu nói rõ; không chắc thì để null. Chỉ trả về một JSON object."
+)
+
+
+def _llm_prompt(text: str) -> str:
+    schemas = {
+        scenario.value: {name: info.description or "" for name, info in model.model_fields.items()}
+        for scenario, model in FACT_MODELS.items()
+    }
+    return "\n".join(
+        [
+            f"Chọn scenario_type trong: {', '.join([*schemas, 'unknown'])}.",
+            "Trường dữ kiện theo từng scenario (tên: ý nghĩa):",
+            json.dumps(schemas, ensure_ascii=False),
+            'Trả về: {"scenario_type": "...", "facts": {...}, "confidence": 0.0-1.0}',
+            f"Mô tả: {json.dumps(text, ensure_ascii=False)}",
         ]
-
-        if is_compliant:
-            lines.append("   • Phán quyết: SAT — TUÂN THỦ")
-            lines.append("   • Hành động: CHO PHÉP thực thi")
-            lines.extend([
-                "",
-                "3) Nhận xét",
-                "   Hệ thống không phát hiện vi phạm. Các biện pháp bảo vệ / "
-                "điều kiện pháp lý yêu cầu đã được đáp ứng.",
-                "",
-                "4) Hành động của TrustAgent",
-                "   Cho phép luồng xử lý tiếp tục.",
-            ])
-        else:
-            lines.append("   • Phán quyết: UNSAT — VI PHẠM")
-            lines.append("   • Hành động: CHẶN thực thi ngay")
-            lines.extend(["", "3) Các vấn đề phát hiện"])
-            bullets: list[str] = []
-            for v in violations:
-                raw = getattr(v, "violation_detail", None) or "Phát hiện vi phạm quy định pháp luật."
-                for sub in [s.strip() for s in raw.replace("\\n", "\n").split("\n\n") if s.strip()]:
-                    clean = " ".join(sub.replace("\n", " ").split())
-                    # Bỏ prefix "Căn cứ ..." lặp lại nếu có nhiều lần
-                    bullets.append(clean)
-            if not bullets:
-                bullets.append("Phát hiện vi phạm quy định pháp luật liên quan.")
-            for i, b in enumerate(bullets, 1):
-                lines.append(f"   {i}. {b}")
-            lines.extend([
-                "",
-                "4) Hành động của TrustAgent",
-                "   Đã chặn luồng dữ liệu / giao dịch để giảm rủi ro pháp lý "
-                "và xử phạt hành chính cho doanh nghiệp.",
-            ])
-
-        return "\n".join(lines)
+    )
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Gemini Parser — dùng khi có GEMINI_API_KEY
-# ─────────────────────────────────────────────────────────────────────────────
-class GeminiSemanticParser:
-    """Parser thực sự dùng Gemini API. Tự động fallback sang MockParser nếu lỗi."""
-
-    def __init__(self, api_key: str, model: str = "gemini-1.5-flash-latest") -> None:
-        self._model_name = model
-        self._mock = MockSemanticParser()
-        self._client = None
-        try:
-            import google.generativeai as genai
-            genai.configure(api_key=api_key)
-            self._client = genai.GenerativeModel(
-                model_name=model,
-                system_instruction=SYSTEM_PROMPT,
-                generation_config={"temperature": 0.0, "response_mime_type": "application/json"},
-            )
-            logger.info(f"Gemini parser initialized: {model}")
-        except ImportError:
-            logger.warning("google-generativeai not installed. Using MockParser.")
-        except Exception as e:
-            logger.warning(f"Gemini init failed: {e}. Using MockParser.")
-
-    def _call_gemini(self, prompt: str) -> dict[str, Any]:
-        if self._client is None:
-            raise RuntimeError("Gemini client not available")
-        response = self._client.generate_content(prompt)
-        return _extract_json(response.text)
-
-    def detect_scenario(self, user_input: str) -> ScenarioType:
-        if self._client is None:
-            return self._mock.detect_scenario(user_input)
-        try:
-            prompt = DETECT_SCENARIO_PROMPT.format(user_input=user_input)
-            data = self._call_gemini(prompt)
-            return ScenarioType(data.get("scenario_type", "unknown"))
-        except Exception as e:
-            logger.warning(f"Gemini detect_scenario failed: {e}. Falling back.")
-            return self._mock.detect_scenario(user_input)
-
-    def parse_vn_data_protection(self, user_input: str) -> ParsedVNDataProtection:
-        if self._client is None:
-            return self._mock.parse_vn_data_protection(user_input)
-        try:
-            prompt = VN_DATA_PROTECTION_EXTRACT_PROMPT.format(user_input=user_input)
-            data = self._call_gemini(prompt)
-            data["raw_input"] = user_input
-            return ParsedVNDataProtection(**data)
-        except Exception as e:
-            logger.warning(f"Gemini parse_dp failed: {e}. Falling back.")
-            return self._mock.parse_vn_data_protection(user_input)
-
-    def explain_result(self, original_request: str, status: str, violations: list) -> str:
-        return self._mock.explain_result(original_request, status, violations)
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# SemanticParser — Public Interface
-# ─────────────────────────────────────────────────────────────────────────────
 class SemanticParser:
-    """
-    Public interface của Semantic Parsing Layer.
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
 
-    Hỗ trợ 5 bộ luật từ bộ legal_data của TrustAgent.
-    Tự động chọn GeminiSemanticParser hoặc MockSemanticParser.
+    def parse(self, text: str) -> list[ParseOutcome]:
+        """One outcome per scenario the text names; [UNKNOWN] when none."""
+        proposal = self._propose(text) if self._settings.llm_enabled else None
+        if proposal is None:
+            return parse_keyword(text)
+        lowered = text.lower()
+        scenarios = _KEYWORD.detect_scenarios(lowered)
+        if proposal.scenario != ScenarioType.UNKNOWN and proposal.scenario not in scenarios:
+            scenarios = [s for s in scenarios if s != ScenarioType.UNKNOWN] + [proposal.scenario]
+        outcomes = []
+        for scenario in scenarios:
+            if scenario == ScenarioType.UNKNOWN:
+                outcomes.append(ParseOutcome(scenario, None, "llm", proposal.confidence))
+                continue
+            keyword_facts = _EXTRACTORS[scenario](lowered)
+            facts = _merge(keyword_facts, proposal.facts) if scenario == proposal.scenario else keyword_facts
+            outcomes.append(ParseOutcome(scenario, facts, "llm", proposal.confidence, keyword_facts))
+        return outcomes
 
-    Sử dụng:
-        parser = SemanticParser.from_config()
-        result = parser.parse("Công ty phát hành trái phiếu 100 tỷ chưa kiểm toán")
-        # result.scenario_type == ScenarioType.VN_BOND
-        # result.to_z3_data() == {"is_issuance": True, "has_audited_financial": False, ...}
-    """
-
-    def __init__(self, api_key: str = "", model: str = "gemini-1.5-flash-latest") -> None:
-        if api_key:
-            self._backend: GeminiSemanticParser | MockSemanticParser = GeminiSemanticParser(api_key, model)
-        else:
-            logger.info("No GEMINI_API_KEY — using MockSemanticParser for development")
-            self._backend = MockSemanticParser()
-
-    @classmethod
-    def from_config(cls) -> "SemanticParser":
+    def _propose(self, text: str) -> _Proposal | None:
+        """Gemini's validated proposal, or None on any failure (bad JSON, unknown field, error, ...)."""
         try:
-            from forensics.config import get_settings
-            settings = get_settings()
-            return cls(api_key=settings.gemini_api_key, model=settings.gemini_model)
-        except Exception:
-            return cls()
-
-    def parse(self, user_input: str) -> ParseResult:
-        """
-        Pipeline chính: NL input → ParseResult → Z3 kiểm chứng.
-
-        Input:  Mô tả hoạt động doanh nghiệp bằng tiếng Việt / Anh
-        Output: ParseResult sẵn sàng đưa vào Z3
-        """
-        if not user_input or not user_input.strip():
-            return ParseResult(
-                scenario_type=ScenarioType.UNKNOWN,
-                parse_error="Input rỗng — vui lòng mô tả hoạt động cần kiểm chứng",
+            answer = _LLMAnswer.model_validate(
+                generate_json(_llm_prompt(text), self._settings, system_instruction=_LLM_SYSTEM)
             )
-
-        try:
-            scenario = self._backend.detect_scenario(user_input)
-            mock = self._backend if isinstance(self._backend, MockSemanticParser) else self._backend._mock
-
-            if scenario == ScenarioType.VN_DATA_PROTECTION:
-                return ParseResult(
-                    scenario_type=scenario,
-                    vn_data_protection=mock.parse_vn_data_protection(user_input),
-                )
-            elif scenario == ScenarioType.VN_DATA_LAW:
-                return ParseResult(
-                    scenario_type=scenario,
-                    vn_data_law=mock.parse_vn_data_law(user_input),
-                )
-            elif scenario == ScenarioType.VN_BOND:
-                return ParseResult(
-                    scenario_type=scenario,
-                    vn_bond=mock.parse_vn_bond(user_input),
-                )
-            elif scenario == ScenarioType.VN_TAX_MGMT:
-                return ParseResult(
-                    scenario_type=scenario,
-                    vn_tax_mgmt=mock.parse_vn_tax_mgmt(user_input),
-                )
-            elif scenario == ScenarioType.VN_TAX_REGISTER:
-                return ParseResult(
-                    scenario_type=scenario,
-                    vn_tax_register=mock.parse_vn_tax_register(user_input),
-                )
-            else:
-                return ParseResult(
-                    scenario_type=ScenarioType.UNKNOWN,
-                    parse_error=(
-                        "Không nhận diện được kịch bản pháp lý. "
-                        "Hệ thống hỗ trợ: bảo vệ dữ liệu cá nhân (NĐ356), "
-                        "luật dữ liệu (NĐ165), trái phiếu DN (NĐ200), "
-                        "quản lý thuế (NĐ252), đăng ký thuế (TT90)."
-                    ),
-                )
-
-        except Exception as e:
-            logger.error(f"SemanticParser.parse failed: {e}")
-            return ParseResult(
-                scenario_type=ScenarioType.UNKNOWN,
-                parse_error=str(e),
+            facts = (
+                None
+                if answer.scenario_type == ScenarioType.UNKNOWN
+                else FACT_MODELS[answer.scenario_type].model_validate(answer.facts)  # unknown fields raise
             )
+        except Exception as exc:  # noqa: BLE001 - any doubt about the model's output means keyword mode
+            logger.warning("LLM extraction failed (%s); using keyword parser", type(exc).__name__)
+            return None
+        return _Proposal(answer.scenario_type, facts, answer.confidence)
 
-    def explain_result(self, original_request: str, status: str, violations: list) -> str:
-        """Tạo AUDIT TRAIL LOG theo format nghiêm ngặt từ kết quả Z3."""
-        return self._backend.explain_result(original_request, status, violations)
+
+def _merge(keyword: BaseModel, proposal: BaseModel | None) -> BaseModel:
+    """Keyword facts, with empty ones filled from the proposal; a fact the two disagree on is dropped."""
+    if proposal is None:
+        return keyword
+    merged = keyword.model_dump()
+    for name, offered in proposal.model_dump().items():
+        if offered is None:
+            continue
+        if merged[name] is None:
+            merged[name] = offered
+        elif merged[name] != offered:
+            merged[name] = None
+    return type(keyword).model_validate(merged)
+
+
+def parse_keyword(text: str) -> list[ParseOutcome]:
+    lowered = text.lower()
+    outcomes = []
+    for scenario in _KEYWORD.detect_scenarios(lowered):
+        extract = _EXTRACTORS.get(scenario)
+        outcomes.append(ParseOutcome(scenario, extract(lowered) if extract else None, "keyword"))
+    return outcomes

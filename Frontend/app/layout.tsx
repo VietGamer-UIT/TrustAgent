@@ -4,6 +4,9 @@ import { Be_Vietnam_Pro, JetBrains_Mono } from "next/font/google";
 import { ReactNode } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 
+// Every page sits behind basic auth, so none may be stored by a shared cache (static pages default to s-maxage).
+export const dynamic = "force-dynamic";
+
 /** Be Vietnam Pro — hỗ trợ đầy đủ dấu tiếng Việt */
 const sans = Be_Vietnam_Pro({
   subsets: ["latin", "vietnamese"],

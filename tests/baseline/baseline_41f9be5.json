@@ -1,0 +1,120 @@
+{
+  "base": "http://127.0.0.1:8765",
+  "audit": [
+    {
+      "input": "Hợp đồng cung cấp dịch vụ phần mềm trị giá 500 triệu VNĐ. Điều khoản phạt vi phạm được ghi là 60 triệu VNĐ.",
+      "status": 200,
+      "scenario": "unknown",
+      "z3_status": "UNKNOWN",
+      "is_compliant": false,
+      "verdict": null,
+      "violations": [],
+      "extraction_mode": null
+    },
+    {
+      "input": "Hệ thống AI xử lý dữ liệu vân tay của 2000 nhân viên, dữ liệu chưa được mã hóa.",
+      "status": 200,
+      "scenario": "vn_data_protection",
+      "z3_status": "UNSAT",
+      "is_compliant": false,
+      "verdict": null,
+      "violations": [
+        "vn_data_protection_nd356"
+      ],
+      "extraction_mode": null
+    },
+    {
+      "input": "Hệ thống xử lý dữ liệu vân tay nhân viên, đã mã hóa AES-256, đã thiết lập phân quyền truy cập và có sự đồng ý của nhân viên.",
+      "status": 200,
+      "scenario": "vn_data_protection",
+      "z3_status": "SAT",
+      "is_compliant": true,
+      "verdict": null,
+      "violations": [],
+      "extraction_mode": null
+    },
+    {
+      "input": "Công ty phát hành trái phiếu doanh nghiệp, chưa công bố thông tin sau 5 ngày.",
+      "status": 200,
+      "scenario": "vn_bond",
+      "z3_status": "UNSAT",
+      "is_compliant": false,
+      "verdict": null,
+      "violations": [
+        "vn_bond_nd200"
+      ],
+      "extraction_mode": null
+    },
+    {
+      "input": "Công ty chậm nộp thuế 10 ngày.",
+      "status": 200,
+      "scenario": "vn_tax_mgmt",
+      "z3_status": "SAT",
+      "is_compliant": true,
+      "verdict": null,
+      "violations": [],
+      "extraction_mode": null
+    },
+    {
+      "input": "Công ty muốn mở rộng sang Hàn Quốc.",
+      "status": 200,
+      "scenario": "unknown",
+      "z3_status": "UNKNOWN",
+      "is_compliant": false,
+      "verdict": null,
+      "violations": [],
+      "extraction_mode": null
+    }
+  ],
+  "probes": {
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "trustagent",
+        "forensics": true
+      },
+      "headers": {}
+    },
+    "audit_no_key": {
+      "status": 200
+    },
+    "audit_wrong_key": {
+      "status": 200
+    },
+    "forensics_verify_no_key": {
+      "status": 200
+    },
+    "audit_log_list_no_key": {
+      "status": 200,
+      "contains_raw_input": true
+    },
+    "tra_cuu_luat_no_key": {
+      "status": 200
+    },
+    "chung_tu_server_path": {
+      "status": 200
+    },
+    "upload_traversal_name": {
+      "status": 200
+    },
+    "upload_6mb": {
+      "status": 200
+    },
+    "cors_evil_origin": {
+      "access-control-allow-origin": "*"
+    },
+    "audit_2mb_body": {
+      "status": 422
+    },
+    "docs": {
+      "status": 200
+    },
+    "openapi": {
+      "status": 200
+    },
+    "malformed_json": {
+      "status": 422
+    }
+  }
+}

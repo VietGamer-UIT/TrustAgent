@@ -1,70 +1,71 @@
-"""
-TrustAgent — Forensics feature configuration
-
-Loads settings from environment variables / .env (TrustAgent root or Backend).
-"""
+"""Application settings, read from environment variables (and a root `.env` in local dev)."""
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
 from functools import lru_cache
+from pathlib import Path
+from typing import Literal
 
-from pydantic_settings import BaseSettings
-from pydantic import Field, model_validator
-
+from pydantic import AliasChoices, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 FORENSICS_DIR = Path(__file__).resolve().parent
 BACKEND_DIR = FORENSICS_DIR.parent
 PROJECT_ROOT = BACKEND_DIR.parent
+LEGAL_DATA_DIR = FORENSICS_DIR / "rag" / "legal_data"
 _DEFAULT_SQLITE = f"sqlite+aiosqlite:///{(BACKEND_DIR / 'trustagent_forensics.db').as_posix()}"
 
 
 class Settings(BaseSettings):
-    """Application settings loaded from environment variables."""
+    model_config = SettingsConfigDict(
+        env_file=str(PROJECT_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+        populate_by_name=True,
+        env_ignore_empty=True,
+    )
 
-    app_env: str = Field(default="development")
-    app_debug: bool = Field(default=True)
-    app_host: str = Field(default="0.0.0.0")
-    app_port: int = Field(default=8000)
-    app_secret_key: str = Field(default="dev-secret-key-change-in-production")
+    # Anything but these two is a typo and fails at startup instead of silently running as dev.
+    app_env: Literal["development", "production"] = "development"
+    database_url: str = _DEFAULT_SQLITE
 
-    gemini_api_key: str = Field(default="")
-    gemini_model: str = Field(default="gemini-2.0-flash")
+    gemini_api_key: str = Field(default="", validation_alias=AliasChoices("GEMINI_API_KEY", "GOOGLE_API_KEY"))
+    gemini_model: str = "gemini-2.5-flash"
+    llm_timeout_s: float = 20.0
+    # LLM is opt-in: without this flag the parser stays keyword-only even when a key exists.
+    trustagent_llm_extraction: bool = False
 
-    database_url: str = Field(default=_DEFAULT_SQLITE)
+    z3_timeout_ms: int = 5000
 
-    z3_timeout_ms: int = Field(default=5000)
-    z3_max_retries: int = Field(default=3)
-    langgraph_max_iterations: int = Field(default=10)
-    langgraph_human_approval_threshold: int = Field(default=50_000_000)
+    enable_legacy_document_flow: bool = False
 
-    model_config = {
-        "env_file": (
-            str(PROJECT_ROOT / ".env"),
-            str(BACKEND_DIR / ".env"),
-        ),
-        "env_file_encoding": "utf-8",
-        "case_sensitive": False,
-        "extra": "ignore",
-    }
+    # API keys per tenant: "tenant:key,tenant:key". Required in production; every route but /health needs one.
+    trustagent_api_keys: str = ""
+    # Development only: run without any API key (every caller is tenant "dev"). Refused in production.
+    allow_insecure_dev: bool = False
+    # Comma-separated browser origins allowed to call the API directly. Empty = no CORS headers at all.
+    cors_origins: str = ""
 
-    @model_validator(mode="after")
-    def _normalize(self) -> "Settings":
-        # Docker thường chỉ có GOOGLE_API_KEY
-        if not (self.gemini_api_key or "").strip():
-            for key in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
-                val = os.getenv(key, "").strip()
-                if val:
-                    self.gemini_api_key = val
-                    break
-        return self
+    max_request_bytes: int = 64 * 1024
+    upload_max_bytes: int = 1024 * 1024  # e-invoice XML files are tens of KB
+    rate_limit_per_minute: int = 60
+    # Upper bound for one check (LLM + Z3). The worker thread may keep running after the client gets 504.
+    request_timeout_s: float = 30.0
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env == "production"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def llm_enabled(self) -> bool:
+        return self.trustagent_llm_extraction and bool(self.gemini_api_key.strip())
 
 
-@lru_cache()
+@lru_cache
 def get_settings() -> Settings:
     return Settings()
-
-
-def reset_settings_cache() -> None:
-    get_settings.cache_clear()
