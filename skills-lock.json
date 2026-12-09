@@ -5,7 +5,7 @@
       "source": "this repository",
       "author": "Đoàn Hoàng Việt",
       "file": ".claude/skills/add-legal-rule/SKILL.md",
-      "sha256": "cf235a519105b63a0efb0463524daee42b1f54c3fb417bf1a6573ed1d12bd161"
+      "sha256": "2300dc38dd965b2155b7ced202d6241d073452e6367c3821d268e375112e6dd8"
     },
     "create-verification-skill": {
       "source": "github.com/cursor/plugins (pstack)",
