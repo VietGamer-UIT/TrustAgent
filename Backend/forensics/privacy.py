@@ -27,15 +27,15 @@ PLACEHOLDERS = (EMAIL, ACCOUNT, ID_CARD, PHONE, CARD)
 _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+"), EMAIL),
     # Bank account: 8+ digits after an account keyword (6-digit "TK 131101" is a ledger account), possibly grouped,
-    # with up to four words between them ("tài khoản số", "STK là", "tài khoản ngân hàng Techcombank").
+    # with up to eight words between them ("tài khoản số", "STK là", "tài khoản ngân hàng Techcombank").
     (
         re.compile(
-            rf"(?i)\b(STK|TK|số\s+tài\s+khoản|tài\s+khoản)((?:\s*:?\s*[^\d\s:]+){{0,4}}?\s*:?\s*)\d(?:{_SEP}\d){{7,29}}{_END}"
+            rf"(?i)\b(STK|TK|số\s+tài\s+khoản|tài\s+khoản)((?:\s*:?\s*[^\d\s:]+){{0,8}}?\s*:?\s*)\d(?:{_SEP}\d){{7,29}}{_END}"
         ),
         rf"\1\2{ACCOUNT}",
     ),
     # Passport: a letter and 7-8 digits after its keyword.
-    (re.compile(r"(?i)\b(hộ\s+chiếu|passport)(\s*(?:số)?\s*:?\s*)[A-Z]\d{7,8}\b"), rf"\1\2{ID_CARD}"),
+    (re.compile(r"(?i)\b(hộ\s+chiếu|passport)((?:\s*:?\s*[^\d\s:]+){0,4}?\s*:?\s*)[A-Z]\d{7,8}\b"), rf"\1\2{ID_CARD}"),
     # Payment card: 13-19 digits, possibly grouped by spaces or dashes. Before the CCCD pattern, which would
     # otherwise take the last 12 digits and leave the prefix.
     (re.compile(rf"{_START}\d(?:[\s\-]?\d){{12,18}}{_END}"), CARD),
