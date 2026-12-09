@@ -1,7 +1,7 @@
 // TrustAgent API client. The browser only talks to its own origin; the
 // Next.js server forwards /api/v1/* to the backend.
 
-export type AuditStatus = 'compliant' | 'violation' | 'needs_review' | 'out_of_scope'
+export type AuditStatus = 'compliant' | 'violation' | 'needs_review' | 'needs_confirmation' | 'out_of_scope'
 
 export interface Violation {
   rule: string

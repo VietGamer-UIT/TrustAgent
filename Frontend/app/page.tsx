@@ -23,7 +23,7 @@ const EXAMPLES = [
     text: 'Hệ thống xử lý vân tay 500 nhân viên, chưa có phân quyền truy cập',
   },
   {
-    label: 'Tuân thủ', // compliant
+    label: 'Chưa thấy vi phạm', // needs_confirmation (one-step answers never read compliant)
     text: 'Hệ thống chấm công bằng vân tay nhân viên, có phân quyền truy cập và mã hóa AES-256',
   },
   {
@@ -44,6 +44,7 @@ const STATUS_ICON: Record<AuditStatus, typeof CheckCircle2> = {
   violation: XCircle,
   compliant: CheckCircle2,
   needs_review: HelpCircle,
+  needs_confirmation: HelpCircle,
   out_of_scope: AlertTriangle,
 }
 

@@ -5,6 +5,7 @@ export const STATUS_LABELS: Record<AuditStatus, string> = {
   violation: 'Vi phạm',
   compliant: 'Tuân thủ các quy tắc đã kiểm tra',
   needs_review: 'Cần xem xét thêm',
+  needs_confirmation: 'Chưa thấy vi phạm, cần xác nhận dữ kiện',
   out_of_scope: 'Ngoài phạm vi',
 }
 
@@ -22,6 +23,12 @@ export const STATUS_TONE: Record<AuditStatus, { text: string; ring: string; badg
     glow: 'bg-emerald-500/20',
   },
   needs_review: {
+    text: 'text-amber-400',
+    ring: 'ring-1 ring-amber-400/25',
+    badge: 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/30',
+    glow: 'bg-amber-500/15',
+  },
+  needs_confirmation: {
     text: 'text-amber-400',
     ring: 'ring-1 ring-amber-400/25',
     badge: 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/30',

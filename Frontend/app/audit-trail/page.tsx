@@ -14,7 +14,7 @@ import {
 } from '@/lib/api'
 import { STATUS_LABELS, STATUS_TONE, scenarioLabel } from '@/lib/labels'
 
-const STATUSES: AuditStatus[] = ['violation', 'needs_review', 'compliant', 'out_of_scope']
+const STATUSES: AuditStatus[] = ['violation', 'needs_review', 'needs_confirmation', 'compliant', 'out_of_scope']
 
 /** Show a timestamp in Vietnam time. Timestamps without a zone are UTC. */
 function formatVNTime(isoString: string): string {
