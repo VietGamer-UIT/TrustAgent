@@ -259,6 +259,7 @@ select.sel{min-height:44px;border-radius:10px;border:1px solid var(--field);back
 .st i{width:9px;height:9px;border-radius:50%;background:var(--tone)}
 .rows .d{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rows .a{font-size:13px;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rows .a .tagA{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
 .rows time{font-size:13px;color:var(--dim);white-space:nowrap;text-align:right}
 .more{padding:0 18px 18px 204px;font-size:15px;color:var(--soft);display:grid;gap:6px}
 .more p b{color:var(--ink);font-weight:500}

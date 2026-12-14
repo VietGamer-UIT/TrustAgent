@@ -349,7 +349,9 @@ export function AuditLog() {
                       <Tokens text={firstLine(r.user_input)} />
                     </span>
                     <span className="a">
-                      <span className="tagA">{areaName(rules, r.scenario_type)}</span>
+                      <span className="tagA" title={areaName(rules, r.scenario_type)}>
+                        {areaName(rules, r.scenario_type)}
+                      </span>
                     </span>
                     <time dateTime={r.created_at}>{when(r.created_at)}</time>
                   </button>
