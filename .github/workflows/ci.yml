@@ -62,7 +62,21 @@ jobs:
       - run: python -m pip install --quiet -r ../requirements.txt
       # The UI end-to-end test drives the page in a real browser (scripts/ui-e2e.mjs).
       - run: npm ci && npx playwright install --with-deps chromium
-      - run: python ../scripts/verify.py --frontend-only
+      - run: mkdir -p ../ui-shots && python ../scripts/verify.py --frontend-only
+        env:
+          UI_E2E_SHOTS: ${{ github.workspace }}/ui-shots
+      # Pictures of the main states (and of any e2e failure), kept for a week to review the UI by eye.
+      - run: python ../scripts/screenshots.py
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-screenshots
+          path: |
+            docs/screenshots/
+            ui-shots/
+          retention-days: 7
+          if-no-files-found: ignore
       - name: npm audit (warning only)
         continue-on-error: true
         run: npm audit --omit=dev --audit-level=high

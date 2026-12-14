@@ -45,3 +45,4 @@ Backend/uploads/
 
 # TypeScript incremental build state
 *.tsbuildinfo
+ui-shots/
