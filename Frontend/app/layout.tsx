@@ -1,5 +1,6 @@
 import './globals.css'
 
+import { Analytics } from '@vercel/analytics/next'
 import type { Metadata, Viewport } from 'next'
 import { Archivo, Source_Serif_4 } from 'next/font/google'
 import type { ReactNode } from 'react'
@@ -50,6 +51,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             </CurrentResultProvider>
           </RulesProvider>
         </ToastProvider>
+        {/* Vercel Web Analytics counts page views and visitors without cookies. Elsewhere (Docker, npm start)
+            the script it loads does not exist, so it is left out. */}
+        {process.env.VERCEL === '1' ? <Analytics /> : null}
       </body>
     </html>
   )
