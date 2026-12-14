@@ -24,6 +24,10 @@ services:
         value: "1"
       - key: TRUSTAGENT_LLM_EXTRACTION
         value: "false"
+      # Requests a minute per tenant. Every trial user shares the web UI's one key, so it needs room above the
+      # default 60; the UI itself limits each address to 20 checks a minute.
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "600"
       # SQLite on the free plan is wiped on every redeploy and restart.
       - key: DATABASE_URL
         value: sqlite+aiosqlite:///./trustagent_forensics.db
@@ -52,6 +56,7 @@ services:
         sync: false
       - key: BASIC_AUTH_PASSWORD
         sync: false
-      # "true" opens the UI without basic auth for a public trial; the API key stays on the server.
+      # "true": the UI is open to everyone for the public trial (no accounts); the API key stays on the server and
+      # each address may send 20 checks a minute. "false" puts the whole UI behind BASIC_AUTH_USER / _PASSWORD.
       - key: PUBLIC_TRIAL
-        value: "false"
+        value: "true"

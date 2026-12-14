@@ -290,7 +290,13 @@ def step_frontend() -> None:
         ],
         cwd=ROOT / "Backend",
     )
-    checks = [["check-backend-url.mjs"], ["check-labels.mjs"], ["check-proxy.mjs"], ["check-style.mjs"]]
+    checks = [
+        ["check-backend-url.mjs"],
+        ["check-labels.mjs"],
+        ["check-proxy.mjs"],
+        ["check-style.mjs"],
+        ["check-pdf.mjs"],
+    ]
     checks.append(["check-ask.mjs", str(rules_json)])
     units = [dumped] + [
         run([node, "--no-warnings", "--experimental-strip-types", f"scripts/{check[0]}", *check[1:]], cwd=fe)
@@ -391,8 +397,37 @@ def _frontend_e2e_against(npm: str, fe: Path, password: str, api: str, key: str)
         }
     finally:
         _stop_tree(proc)
+    checks.update(_public_trial(npm, fe, env, body))
     failed = [name for name, ok in {**refusals, **checks}.items() if not ok]
     record("frontend e2e", "FAIL" if failed else "PASS", "; ".join(failed))
+
+
+def _public_trial(npm: str, fe: Path, env: dict, body: bytes) -> dict[str, bool]:
+    """PUBLIC_TRIAL=true with no basic auth: pages open to everyone, every proxy guard still on."""
+    port = _free_port()
+    base = f"http://127.0.0.1:{port}"
+    trial_env = {**env, "PORT": str(port), "PUBLIC_TRIAL": "true", "BASIC_AUTH_USER": "", "BASIC_AUTH_PASSWORD": ""}
+    proc = subprocess.Popen([npm, "start"], cwd=fe, env=trial_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        if not _wait_for(f"{base}/healthz"):
+            return {"public trial: next start answers": False}
+        url = f"{base}/api/v1/facts/extract"
+        as_json = {"Content-Type": "application/json"}
+        return {
+            "public trial: page open without auth": _request("GET", base + "/")[0] == 200,
+            "public trial: same-origin check works": _request(
+                "POST", url, body, {**as_json, "Origin": base, "Sec-Fetch-Site": "same-origin"}
+            )[0]
+            == 200,
+            "public trial: cross-site POST -> 403": _request(
+                "POST", url, body, {**as_json, "Sec-Fetch-Site": "cross-site"}
+            )[0]
+            == 403,
+            "public trial: log list without ids -> 404": _request("GET", f"{base}/api/v1/forensics/audit?limit=5")[0]
+            == 404,
+        }
+    finally:
+        _stop_tree(proc)
 
 
 def _ui_in_browser(fe: Path, base: str, password: str) -> bool:

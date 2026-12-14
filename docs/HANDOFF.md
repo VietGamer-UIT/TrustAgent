@@ -25,7 +25,7 @@ Cập nhật: 2026-12-09 ICT. Ghi đè mỗi phiên; lịch sử nằm trong git
 ## Chờ Việt
 1. Khi muốn deploy: Render Dashboard, New, Blueprint, chọn repo này để Render đọc `render.yaml`.
 2. Đặt biến cho `trustagent-api`: `TRUSTAGENT_API_KEYS` (dạng `tenant:key,tenant:key`); `GEMINI_API_KEY` chỉ khi bật LLM.
-3. Đặt biến cho `trustagent-web`: `BACKEND_URL` (URL https công khai Render cấp cho `trustagent-api`, xem ở trang service), `BACKEND_API_KEY` (một key trong `TRUSTAGENT_API_KEYS`), `BASIC_AUTH_USER`, `BASIC_AUTH_PASSWORD`.
+3. Đặt biến cho `trustagent-web`: `BACKEND_URL` (URL https công khai Render cấp cho `trustagent-api`, xem ở trang service), `BACKEND_API_KEY` (một key trong `TRUSTAGENT_API_KEYS`). `render.yaml` đặt sẵn `PUBLIC_TRIAL=true` (dùng thử công khai, không cần tài khoản) nên `BASIC_AUTH_USER`, `BASIC_AUTH_PASSWORD` để trống được; muốn khóa trang bằng mật khẩu thì đặt `PUBLIC_TRIAL=false` và điền hai biến này.
 4. Tạo key bằng `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 5. Sau khi deploy xong: `python scripts/smoke_prod.py <URL của trustagent-api> --commit <sha của main>`. Muốn thử cả lần gọi có key thì đặt `TRUSTAGENT_PROD_SMOKE_KEY` trong shell trước khi chạy.
 6. Xác nhận proxy của Render thêm đúng một địa chỉ vào `X-Forwarded-For`. `render.yaml` đặt `TRUSTED_PROXY_HOPS=1`; nếu Render thêm nhiều hơn một hop thì giới hạn key sai sẽ đếm theo địa chỉ của proxy thay vì người gọi.
@@ -37,7 +37,6 @@ Cập nhật: 2026-12-09 ICT. Ghi đè mỗi phiên; lịch sử nằm trong git
 - Ở luồng hai bước, chốt chặn so với dữ kiện từ khóa không áp dụng: một giá trị Gemini đề xuất mà người dùng giữ được tính là đã xác nhận. Chế độ LLM tắt mặc định.
 - Chưa giới hạn số lần thử mật khẩu basic auth ở giao diện (API đã giới hạn key sai theo địa chỉ).
 - Nhật ký trên giao diện chỉ nhớ mã các lần kiểm tra trong trình duyệt đã làm; xóa dữ liệu trình duyệt là mất danh sách (bản ghi vẫn còn ở API).
-- File PDF xuất từ giao diện được vẽ thành ảnh, chưa chọn hay tìm được chữ.
 - "1,000" ở ô phần trăm được đọc là 1 (dấu phẩy là dấu thập phân theo vi-VN).
 - Ba ca vàng máy tự kết luận sai là cách diễn đạt thân mật bộ đọc từ khóa chưa nhận ra (para-02, para-03, para-04).
 - Chưa chạy: Docker build, eval chế độ Gemini (không có key).
