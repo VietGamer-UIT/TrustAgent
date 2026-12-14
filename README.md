@@ -40,13 +40,13 @@ Why the person is in the loop: a keyword reader sees "mã hóa" in "mã hóa đ�
 
 ## Run it
 
-You need Python 3.11. The web UI needs Node 20.9 or later (CI, Docker and Render use 22).
+You need Python 3.12. The web UI needs Node 20.9 or later (CI and Docker use 22).
 
 Locally, with a development key setup:
 
 ```bash
 python -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt   # Windows: .venv\Scripts\python
+.venv/bin/python -m pip install -r Backend/requirements.txt -r requirements-dev.txt   # Windows: .venv\Scripts\python
 cp .env.example .env    # set TRUSTAGENT_API_KEYS=demo:<a long random key>
 cd Backend && ../.venv/bin/python -m uvicorn main:app --port 8000
 ```
@@ -96,6 +96,12 @@ The browser never sees the key: the Next.js server adds it when it forwards the 
 With Docker, fill `POSTGRES_PASSWORD`, `TRUSTAGENT_API_KEYS`, `FRONTEND_API_KEY` (one of those keys) and `BASIC_AUTH_USER` / `BASIC_AUTH_PASSWORD` in `.env`, then run `docker compose up --build`. The UI is on port 3000 behind basic auth.
 
 The full API reference is [docs/API.md](docs/API.md), generated from the OpenAPI schema.
+
+## Put it online
+
+Both halves run on Vercel's free Hobby plan, as two Vercel projects built from this repo: one with Root Directory `Backend` for the API and one with `Frontend` for the web UI. Vercel functions keep no files between requests, so the audit log lives in a free Neon Postgres database. On Vercel the API refuses to start with SQLite. The steps, the variables each project needs and what happens when a free limit runs out are in [docs/DEPLOY.md](docs/DEPLOY.md), in Vietnamese.
+
+`scripts/load_test.py` runs the two-step check for many people at once (rule list, extract, verify, log entry) and prints latency percentiles and status codes. I ran it with 1,000 people started within 10 seconds against one API process on a 4-core machine with a local Postgres: 997 checks finished, 3 lost their connection on the client side, and the server logged no error. A full check took 27.5 seconds at the median, because every request waited for that one process. On Vercel each request gets its own function instance, so these numbers do not predict the deployed site; run the script against it after deploying.
 
 ## How well it reads Vietnamese
 

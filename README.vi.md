@@ -31,11 +31,11 @@ Có thể bật Gemini để đọc những câu viết lạ. Gemini chỉ đư�
 
 ## Dùng thử
 
-Cần Python 3.11; giao diện web cần Node 20.9 trở lên.
+Cần Python 3.12; giao diện web cần Node 20.9 trở lên.
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt -r requirements-dev.txt
+.venv\Scripts\python -m pip install -r Backend/requirements.txt -r requirements-dev.txt
 copy .env.example .env
 ```
 
@@ -69,6 +69,12 @@ Mở http://localhost:3000. Khóa API chỉ nằm ở máy chủ Next.js, trình
 Muốn chạy cả hệ thống bằng Docker, điền `POSTGRES_PASSWORD`, `TRUSTAGENT_API_KEYS`, `FRONTEND_API_KEY` (một trong các khóa ở trên), `BASIC_AUTH_USER` và `BASIC_AUTH_PASSWORD` vào `.env`, rồi chạy `docker compose up --build`. Giao diện ở cổng 3000, có mật khẩu.
 
 Danh sách đầy đủ các API nằm ở [docs/API.md](docs/API.md).
+
+## Đưa lên mạng
+
+Cả hai phần chạy trên gói Hobby miễn phí của Vercel, thành hai project lấy từ cùng repo này: project có Root Directory `Backend` cho API và project có Root Directory `Frontend` cho giao diện. Function của Vercel không giữ file giữa các request, nên nhật ký nằm trong một cơ sở dữ liệu Postgres miễn phí của Neon; trên Vercel, API không chịu khởi động với SQLite. Các bước làm, biến môi trường của từng project và chuyện gì xảy ra khi hết hạn mức miễn phí nằm ở [docs/DEPLOY.md](docs/DEPLOY.md).
+
+`scripts/load_test.py` cho nhiều người chạy kiểm tra hai bước cùng lúc (tải danh sách quy định, đọc dữ kiện, xác nhận, mở bản ghi) rồi in thời gian phản hồi theo phân vị và các mã trạng thái. Tôi đã chạy 1.000 người bắt đầu trong vòng 10 giây, gọi vào một tiến trình API trên máy 4 lõi với Postgres chạy cùng máy: 997 lần kiểm tra xong, 3 lần mất kết nối ở phía client, máy chủ không ghi lỗi nào. Một lần kiểm tra trọn vẹn mất 27,5 giây ở trung vị, vì mọi request phải xếp hàng chờ một tiến trình đó. Trên Vercel mỗi request có instance function riêng, nên các con số này không dự báo được bản deploy; sau khi deploy hãy chạy lại script với địa chỉ thật.
 
 ## Độ chính xác khi đọc mô tả
 

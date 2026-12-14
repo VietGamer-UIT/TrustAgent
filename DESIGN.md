@@ -641,4 +641,4 @@ Done in the first build: `GET /api/v1/rules`, short area names, the trial switch
 | Social preview image set in the GitHub repository settings | Việt | GitHub |
 | `app/opengraph-image.png`, once pages are public (crawlers cannot pass basic auth) | Frontend | Sharing |
 
-Hosting stays as planned: the frontend on Vercel's free tier, the backend on Render (`render.yaml`).
+Hosting: the frontend and the API run as two projects on Vercel's free plan, with the audit log in a free Neon Postgres database. The steps are in `docs/DEPLOY.md`.

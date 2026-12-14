@@ -1,34 +1,32 @@
 # Handoff
 
-Cập nhật: 2026-12-09 ICT. Ghi đè mỗi phiên; lịch sử nằm trong git.
+Cập nhật: 2026-12-14 ICT. Ghi đè mỗi phiên; lịch sử nằm trong git.
 
 ## Trạng thái
-- `main` ở `7af22d9` (PR #3: người dùng xác nhận dữ kiện trước khi Z3 kết luận). `python scripts/verify.py` trên `main`: PASS; Docker SKIPPED vì máy dev chưa cài Docker.
-- Luồng mới: `POST /api/v1/facts/extract` đề xuất dữ kiện kèm đoạn chữ làm căn cứ, người dùng xác nhận hoặc sửa từng dòng trên giao diện, `POST /api/v1/facts/verify` cho Z3 kết luận trên dữ kiện đã xác nhận. `POST /api/v1/audit` (một bước) không bao giờ trả tuân thủ.
-- 531 test PASS. Eval keyword (`scripts/eval_golden.py`), ngưỡng ở `EVAL_GATES` trong `scripts/verify.py`:
+- `main` ở `9d8d681`. Hai PR đang mở, đều chờ Việt duyệt: PR #5 (giao diện mới theo `DESIGN.md`) và PR #6 (deploy miễn phí lên Vercel và Neon). PR #6 tách nhánh từ PR #5 nên chứa toàn bộ thay đổi của PR #5.
+- Luồng chính: `POST /api/v1/facts/extract` đề xuất dữ kiện kèm đoạn chữ làm căn cứ, người dùng xác nhận hoặc sửa từng dòng trên giao diện, `POST /api/v1/facts/verify` cho Z3 kết luận trên dữ kiện đã xác nhận. `POST /api/v1/audit` (một bước) không bao giờ trả tuân thủ.
+- PR #6 bỏ `render.yaml`. API và giao diện chạy thành hai project Vercel (Root Directory `Backend` và `Frontend`, region `sin1`), nhật ký nằm trên Postgres của Neon. Trên Vercel API không chịu chạy với SQLite. Các bước ở `docs/DEPLOY.md`.
+- Python lên 3.12; phụ thuộc của API ở `Backend/requirements.txt`, biên dịch bằng `uv pip compile ... --universal` cho mọi hệ điều hành.
+- 545 test PASS, 2 test Postgres SKIPPED khi không có `TEST_DATABASE_URL` (CI chạy chúng với một Postgres 16). Eval keyword (`scripts/eval_golden.py`), ngưỡng ở `EVAL_GATES` trong `scripts/verify.py`:
 
   | Bộ | (a) máy tự kết luận | (b) dữ kiện đúng | (c) Z3 trên gold_facts | Đoạn chữ hiện đúng | Sửa xong ra đúng |
   |---|---|---|---|---|---|
   | Ca vàng (50) | 47/50 | 302/316 | 50/50 | | |
   | Cách viết lạ (28) | 4/28 | 188/215 | 28/28 | 28/28 | 28/28 |
 
-- Chưa có service TrustAgent nào trên Render. Tên service cũ trên Render nay thuộc một app khác, nên repo không ghi địa chỉ Render cố định: `render.yaml` để `BACKEND_URL` cho Việt tự điền, `scripts/smoke_prod.py` bắt buộc truyền URL, và một test cấu trúc chặn địa chỉ `*.onrender.com` cố định.
+- Thử tải ở máy phát triển (một tiến trình API, máy 4 lõi, Postgres cùng máy, 1.000 người bắt đầu trong 10 giây): 997/1.000 lần kiểm tra xong, 3 lần mất kết nối phía client, máy chủ không ghi lỗi, trung vị 27,5 giây cho một lần kiểm tra vì xếp hàng sau một tiến trình. Chưa đo trên Vercel.
 
 ## Gate
 | Gate | Kết quả | Bằng chứng |
 | --- | --- | --- |
-| verify.py trên main | PASS | mọi bước PASS trừ docker SKIPPED (chưa cài) |
-| CI trên main | PASS | run 48281769891, commit `7af22d9` |
-| verify-trustagent trên main | PASS | 17/17 bước trên instance production-mode tạm (hai bước, 409/404, null, lưu và che dữ liệu, b2b, proxy) |
+| verify.py trên nhánh PR #6 | PASS | mọi bước PASS trừ docker SKIPPED (máy không có Docker) và e2e giao diện (máy không có trình duyệt; CI chạy bước này) |
+| Test Postgres | PASS | `tests/test_postgres.py` với Postgres 16 ở máy và trong CI |
 | Production smoke | NOT RUN | chưa có bản deploy |
 
 ## Chờ Việt
-1. Khi muốn deploy: Render Dashboard, New, Blueprint, chọn repo này để Render đọc `render.yaml`.
-2. Đặt biến cho `trustagent-api`: `TRUSTAGENT_API_KEYS` (dạng `tenant:key,tenant:key`); `GEMINI_API_KEY` chỉ khi bật LLM.
-3. Đặt biến cho `trustagent-web`: `BACKEND_URL` (URL https công khai Render cấp cho `trustagent-api`, xem ở trang service), `BACKEND_API_KEY` (một key trong `TRUSTAGENT_API_KEYS`). `render.yaml` đặt sẵn `PUBLIC_TRIAL=true` (dùng thử công khai, không cần tài khoản) nên `BASIC_AUTH_USER`, `BASIC_AUTH_PASSWORD` để trống được; muốn khóa trang bằng mật khẩu thì đặt `PUBLIC_TRIAL=false` và điền hai biến này.
-4. Tạo key bằng `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
-5. Sau khi deploy xong: `python scripts/smoke_prod.py <URL của trustagent-api> --commit <sha của main>`. Muốn thử cả lần gọi có key thì đặt `TRUSTAGENT_PROD_SMOKE_KEY` trong shell trước khi chạy.
-6. Xác nhận proxy của Render thêm đúng một địa chỉ vào `X-Forwarded-For`. `render.yaml` đặt `TRUSTED_PROXY_HOPS=1`; nếu Render thêm nhiều hơn một hop thì giới hạn key sai sẽ đếm theo địa chỉ của proxy thay vì người gọi.
+1. Duyệt và gộp PR #6. Gộp PR #6 là đủ vì nó đã chứa PR #5; sau đó đóng PR #5.
+2. Deploy theo `docs/DEPLOY.md`: tạo Neon ở Singapore, hai project Vercel, bật Analytics và luật rate limit trong firewall của project giao diện.
+3. Sau khi deploy: `python scripts/smoke_prod.py <URL API> --commit <sha>`, rồi thử tải bằng `scripts/load_test.py` với một tenant `loadtest` tạm.
 
 ## Giới hạn đã biết
 - Người xác nhận có thể bấm mọi dòng mà không đọc; khi đó kết luận vẫn là của máy, và bản ghi vẫn ghi là đã xác nhận. Mỗi dòng hiện đoạn chữ làm căn cứ và nguồn (bộ đọc từ khóa hay mô hình ngôn ngữ) để giảm rủi ro này.

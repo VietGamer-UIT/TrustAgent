@@ -13,7 +13,7 @@ description: Resume a TrustAgent work session and verify it against saved eviden
 3. `python scripts/eval_golden.py`. Mỗi bộ (ca vàng, cách viết lạ) in ba số: (a) kết luận trên dữ kiện máy đọc, (b) dữ kiện khớp `gold_facts`, (c) kết luận trên `gold_facts`; bộ cách viết lạ in thêm evidence và kết luận sau khi sửa. Không số nào được thấp hơn ngưỡng ở `EVAL_GATES` trong `scripts/verify.py`, và (c) phải là 1.0; các ca trượt in ở dòng `MISS`.
 4. Giao diện: `python scripts/screenshots.py --channel msedge` chụp lại các trạng thái chính ở 1440 px và 375 px vào `docs/screenshots/`; xem từng ảnh trước khi báo xong.
 5. Khi cần kiểm hành vi như người dùng: skill `verify-trustagent`.
-6. Sau merge: `gh run list --branch main --limit 3` để xem CI trên `main`, rồi `python scripts/smoke_prod.py <URL công khai của API> --commit <sha của main>` (chờ tối đa 3 phút vì Render free ngủ). Chưa có service nào được deploy thì ghi NOT RUN, không đoán URL. Không có `TRUSTAGENT_PROD_SMOKE_KEY` trong môi trường thì bước gọi có key là NOT RUN.
+6. Sau merge: `gh run list --branch main --limit 3` để xem CI trên `main`, rồi `python scripts/smoke_prod.py <URL công khai của API> --commit <sha của main>` (chờ tối đa 3 phút vì Vercel cần thời gian để bản deploy mới chạy). Chưa có service nào được deploy thì ghi NOT RUN, không đoán URL. Không có `TRUSTAGENT_PROD_SMOKE_KEY` trong môi trường thì bước gọi có key là NOT RUN.
 
 Chẩn đoán từ bước fail đầu tiên. Mỗi bug sửa xong có test hồi quy.
 
