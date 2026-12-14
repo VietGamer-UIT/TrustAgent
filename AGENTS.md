@@ -31,7 +31,9 @@ Chạy giao diện (cần backend; key là một key trong `TRUSTAGENT_API_KEYS`
 ```powershell
 cd Frontend; npm ci; $env:BACKEND_URL="http://127.0.0.1:8000"; $env:BACKEND_API_KEY="<key>"; npm run dev
 ```
-Biến môi trường: `.env.example` và `Frontend/.env.local.example`. Docker: `docker compose up --build` sau khi điền `.env`. Deploy: Render Blueprint `render.yaml` (hiện chưa có service TrustAgent nào trên Render; chỉ Việt tạo). Không ghi địa chỉ `*.onrender.com` cố định vào repo.
+Kiểm tra nhanh giao diện, không cần trình duyệt (trong `Frontend`): `node scripts/check-proxy.mjs`, `node scripts/check-style.mjs`, `node scripts/check-ask.mjs <rules.json>`; `verify.py` chạy cả ba. Trước khi sửa thứ người dùng nhìn thấy, đọc `DESIGN.md`.
+
+Biến môi trường: `.env.example` và `Frontend/.env.local.example` (`PUBLIC_TRIAL=true` bỏ basic auth cho bản dùng thử công khai; `UI_WRITES_PER_MINUTE` giới hạn số lần kiểm tra mỗi phút theo địa chỉ). Docker: `docker compose up --build` sau khi điền `.env`. Deploy: Render Blueprint `render.yaml` (hiện chưa có service TrustAgent nào trên Render; chỉ Việt tạo). Không ghi địa chỉ `*.onrender.com` cố định vào repo.
 
 ## Git
 - Nhánh `feature/`, `fix/`, `refactor/`, `chore/` + tên ngắn.

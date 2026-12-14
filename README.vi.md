@@ -64,7 +64,7 @@ Giao diện web có trang kiểm tra ba bước (mô tả, rà dữ kiện, kế
 cd Frontend; npm ci; $env:BACKEND_URL="http://127.0.0.1:8000"; $env:BACKEND_API_KEY="<khóa>"; npm run dev
 ```
 
-Mở http://localhost:3000. Khóa API chỉ nằm ở máy chủ Next.js, trình duyệt không nhận được. Lệnh `python scripts/screenshots.py --channel msedge` dựng lại giao diện, chạy với một API mới và lưu ảnh các trạng thái chính ở khổ 1440 px và 375 px vào `docs/screenshots/`.
+Mở http://localhost:3000. Khóa API chỉ nằm ở máy chủ Next.js, trình duyệt không nhận được. Giao diện có ba trang: kiểm tra, nhật ký các lần kiểm tra trên trình duyệt này, và các quy định đang kiểm. Thiết kế ghi trong [DESIGN.md](DESIGN.md). Lệnh `python scripts/screenshots.py --channel msedge` dựng lại giao diện, chạy với một API mới và lưu ảnh các trạng thái chính ở khổ 1440 px và 375 px vào `docs/screenshots/`.
 
 Muốn chạy cả hệ thống bằng Docker, điền `POSTGRES_PASSWORD`, `TRUSTAGENT_API_KEYS`, `FRONTEND_API_KEY` (một trong các khóa ở trên), `BASIC_AUTH_USER` và `BASIC_AUTH_PASSWORD` vào `.env`, rồi chạy `docker compose up --build`. Giao diện ở cổng 3000, có mật khẩu.
 

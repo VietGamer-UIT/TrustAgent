@@ -52,3 +52,6 @@ services:
         sync: false
       - key: BASIC_AUTH_PASSWORD
         sync: false
+      # "true" opens the UI without basic auth for a public trial; the API key stays on the server.
+      - key: PUBLIC_TRIAL
+        value: "false"

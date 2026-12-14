@@ -36,6 +36,8 @@ Cập nhật: 2026-12-09 ICT. Ghi đè mỗi phiên; lịch sử nằm trong git
 - Tên viết hoa toàn bộ trong văn bản viết hoa toàn bộ, đứng sau nhãn viết hoa ("ÔNG NGUYỄN VĂN AN"), không được che: không phân biệt được với chữ thường bằng hình thức.
 - Ở luồng hai bước, chốt chặn so với dữ kiện từ khóa không áp dụng: một giá trị Gemini đề xuất mà người dùng giữ được tính là đã xác nhận. Chế độ LLM tắt mặc định.
 - Chưa giới hạn số lần thử mật khẩu basic auth ở giao diện (API đã giới hạn key sai theo địa chỉ).
+- Nhật ký trên giao diện chỉ nhớ mã các lần kiểm tra trong trình duyệt đã làm; xóa dữ liệu trình duyệt là mất danh sách (bản ghi vẫn còn ở API).
+- File PDF xuất từ giao diện được vẽ thành ảnh, chưa chọn hay tìm được chữ.
 - "1,000" ở ô phần trăm được đọc là 1 (dấu phẩy là dấu thập phân theo vi-VN).
 - Ba ca vàng máy tự kết luận sai là cách diễn đạt thân mật bộ đọc từ khóa chưa nhận ra (para-02, para-03, para-04).
 - Chưa chạy: Docker build, eval chế độ Gemini (không có key).

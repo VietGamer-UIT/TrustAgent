@@ -91,7 +91,7 @@ cd Frontend && npm ci
 BACKEND_URL=http://127.0.0.1:8000 BACKEND_API_KEY=<your key> npm run dev    # http://localhost:3000
 ```
 
-The browser never sees the key: the Next.js server adds it when it forwards the four routes the UI uses (`facts/extract`, `facts/verify`, the audit log list and one audit record) to the backend. `python scripts/screenshots.py --channel msedge` rebuilds the UI, runs it against a fresh API and saves the main states at 1440 px and 375 px to `docs/screenshots/`.
+The browser never sees the key: the Next.js server adds it when it forwards the five routes the UI uses (`facts/extract`, `facts/verify`, the rule list, audit records by id and one audit record) to the backend. The UI has three pages: the check, the audit log of this browser's checks, and the rules it checks against. Its design is in [DESIGN.md](DESIGN.md). `python scripts/screenshots.py --channel msedge` rebuilds the UI, runs it against a fresh API and saves the main states at 1440 px and 375 px to `docs/screenshots/`.
 
 With Docker, fill `POSTGRES_PASSWORD`, `TRUSTAGENT_API_KEYS`, `FRONTEND_API_KEY` (one of those keys) and `BASIC_AUTH_USER` / `BASIC_AUTH_PASSWORD` in `.env`, then run `docker compose up --build`. The UI is on port 3000 behind basic auth.
 
