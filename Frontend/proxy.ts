@@ -1,5 +1,6 @@
 // Puts the whole UI behind HTTP basic auth (BASIC_AUTH_USER / BASIC_AUTH_PASSWORD).
-// In production the UI refuses to serve anything until both are set.
+// In production the UI refuses to serve anything until both are set, unless PUBLIC_TRIAL=true
+// opens it to everyone on purpose (a public trial; the API key still stays on the server).
 
 import { NextRequest, NextResponse } from 'next/server'
 
@@ -29,6 +30,7 @@ function credentialsMatch(header: string | null, user: string, password: string)
 }
 
 export function proxy(req: NextRequest) {
+  if (process.env.PUBLIC_TRIAL === 'true') return NextResponse.next()
   const user = process.env.BASIC_AUTH_USER
   const password = process.env.BASIC_AUTH_PASSWORD
   if (!user || !password) {

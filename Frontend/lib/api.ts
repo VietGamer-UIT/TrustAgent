@@ -59,6 +59,17 @@ export interface ChangedFact {
   confirmed_value: FactValue
 }
 
+export type CheckOutcomeKind = 'violated' | 'satisfied' | 'not_applicable' | 'undetermined'
+
+export interface CheckOutcome {
+  rule: string
+  title: string
+  legal_reference: string
+  scenario: string
+  outcome: CheckOutcomeKind
+  missing: string[]
+}
+
 export interface Verdict {
   audit_id: string
   scenario: string
@@ -68,6 +79,7 @@ export interface Verdict {
   violations: Violation[]
   missing_facts: MissingFact[]
   changed_facts: ChangedFact[]
+  checks: CheckOutcome[]
   explanation: string
 }
 
@@ -97,6 +109,8 @@ export class ApiError extends Error {
   }
 }
 
+const detailOf = (body: unknown) => typeof (body as { detail?: unknown } | null)?.detail === 'string'
+
 function detailMessage(body: unknown, status: number): string {
   const detail = (body as { detail?: unknown } | null)?.detail
   if (typeof detail === 'string') return detail
@@ -109,9 +123,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     res = await fetch(path, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } })
   } catch {
-    throw new ApiError('Không kết nối được tới máy chủ. Kiểm tra mạng rồi thử lại.', 0)
+    throw new ApiError('Không kết nối được máy chủ. Thử lại sau ít phút.', 0)
   }
   const body = await res.json().catch(() => null)
+  if (res.status === 429) throw new ApiError('Bạn đã kiểm tra nhiều lần liền. Thử lại sau 1 phút.', 429)
+  if (res.status === 413) throw new ApiError('Mô tả dài quá 2.000 ký tự. Rút gọn rồi kiểm tra lại.', 413)
+  if (res.status >= 502 && res.status <= 504 && !detailOf(body))
+    throw new ApiError('Không kết nối được máy chủ. Thử lại sau ít phút.', res.status)
   if (!res.ok) throw new ApiError(detailMessage(body, res.status), res.status)
   return body as T
 }
@@ -133,9 +151,34 @@ export function verifyFacts(extractionId: string, facts: Record<string, Record<s
   })
 }
 
-export function listAudits(params: { status?: AuditStatus; scenario_type?: string; limit?: number } = {}) {
-  const query = new URLSearchParams()
-  for (const [key, value] of Object.entries(params)) if (value !== undefined) query.set(key, String(value))
-  const qs = query.toString()
-  return request<AuditListResponse>(`/api/v1/forensics/audit${qs ? `?${qs}` : ''}`)
+/** The saved checks with these ids (this browser's own history), newest first. At most 100 ids a call. */
+export function auditsByIds(ids: string[]): Promise<AuditListResponse> {
+  const query = new URLSearchParams({ ids: ids.join(','), limit: '100' })
+  return request<AuditListResponse>(`/api/v1/forensics/audit?${query}`)
+}
+
+export interface Area {
+  id: string
+  name: string
+  document: string
+  keywords: string[]
+}
+
+export interface Rule {
+  id: string
+  area: string
+  title: string
+  citation: string
+  quote: string
+  threshold: string
+}
+
+export interface RuleList {
+  areas: Area[]
+  rules: Rule[]
+}
+
+/** The areas and rules TrustAgent checks, as the backend defines them. */
+export function getRules(): Promise<RuleList> {
+  return request<RuleList>('/api/v1/rules')
 }

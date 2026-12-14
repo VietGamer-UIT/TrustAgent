@@ -5,6 +5,7 @@
 import { NextRequest } from 'next/server'
 
 import { backendUrlProblem } from '@/lib/backend'
+import { clientAddress, forwardedQuery, overLimit } from '@/lib/proxy-rules'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -17,6 +18,7 @@ const ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ['POST', /^facts\/verify$/],
   ['GET', /^forensics\/audit$/],
   ['GET', /^forensics\/audit\/[0-9a-f-]{36}$/],
+  ['GET', /^rules$/],
 ]
 
 /** Read the body, stopping as soon as it passes maxBytes (null) so memory stays bounded. */
@@ -68,6 +70,8 @@ async function forward(req: NextRequest, { params }: { params: Promise<{ path: s
   if (!ROUTES.some(([method, pattern]) => method === req.method && pattern.test(subpath))) {
     return json(404, 'Không tìm thấy.')
   }
+  const query = forwardedQuery(subpath, req.nextUrl.searchParams)
+  if (query === null) return json(404, 'Không tìm thấy.')
 
   const backend = process.env.BACKEND_URL
   const apiKey = process.env.BACKEND_API_KEY
@@ -79,13 +83,19 @@ async function forward(req: NextRequest, { params }: { params: Promise<{ path: s
   if (req.method !== 'GET') {
     const rejected = crossSiteRejection(req)
     if (rejected) return rejected
+    if (overLimit(clientAddress(req.headers))) {
+      return Response.json(
+        { detail: 'Bạn đã kiểm tra nhiều lần liền. Thử lại sau 1 phút.' },
+        { status: 429, headers: { 'Cache-Control': 'no-store', 'Retry-After': '60' } },
+      )
+    }
     const capped = await readCapped(req, MAX_BODY_BYTES)
     if (capped === null) return json(413, 'Dữ liệu gửi lên quá lớn.')
     body = capped
   }
 
   const target = new URL(`/api/v1/${subpath}`, backend)
-  target.search = req.nextUrl.search
+  target.search = query
 
   let upstream: Response
   try {
@@ -97,7 +107,7 @@ async function forward(req: NextRequest, { params }: { params: Promise<{ path: s
       signal: AbortSignal.timeout(60_000),
     })
   } catch {
-    return json(502, 'Không kết nối được tới API. Vui lòng thử lại.')
+    return json(502, 'Không kết nối được máy chủ. Thử lại sau ít phút.')
   }
 
   const headers = new Headers({

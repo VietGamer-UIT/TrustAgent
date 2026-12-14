@@ -1,38 +1,55 @@
 import './globals.css'
-import type { Metadata } from 'next'
-import { Be_Vietnam_Pro, Noto_Serif } from 'next/font/google'
-import { ReactNode } from 'react'
+
+import type { Metadata, Viewport } from 'next'
+import { Archivo, Source_Serif_4 } from 'next/font/google'
+import type { ReactNode } from 'react'
+
+import { AskPanel } from '@/components/ask/AskPanel'
+import { Sprite } from '@/components/brand/Sprite'
 import { AppShell } from '@/components/layout/AppShell'
+import { SiteFooter } from '@/components/layout/SiteFooter'
+import { THEME_SCRIPT } from '@/components/layout/ThemeSwitch'
+import { ToastProvider } from '@/components/ui/Toast'
+import { CurrentResultProvider } from '@/lib/current-result'
+import { RulesProvider } from '@/lib/rules'
 
 // Every page sits behind basic auth, so none may be stored by a shared cache (static pages default to s-maxage).
 export const dynamic = 'force-dynamic'
 
-// Both faces carry every Vietnamese diacritic: Be Vietnam Pro for the interface, Noto Serif for the description
-// and the legal text, which read as documents.
-const sans = Be_Vietnam_Pro({
-  subsets: ['latin', 'vietnamese'],
-  variable: '--font-sans',
-  weight: ['400', '500', '600', '700'],
-  display: 'swap',
-})
-
-const serif = Noto_Serif({
-  subsets: ['latin', 'vietnamese'],
-  variable: '--font-serif',
-  weight: ['400', '600'],
-  display: 'swap',
-})
+// Archivo for the interface, Source Serif 4 for what reads as a document: the description and the law's words
+// (DESIGN.md 4). Both carry every Vietnamese diacritic.
+const ui = Archivo({ subsets: ['latin', 'vietnamese'], variable: '--font-ui', display: 'swap' })
+const doc = Source_Serif_4({ subsets: ['latin', 'vietnamese'], variable: '--font-doc', display: 'swap' })
 
 export const metadata: Metadata = {
   title: 'TrustAgent: đối chiếu mô tả nghiệp vụ với quy định',
-  description: 'Đọc dữ kiện từ mô tả, người dùng xác nhận, quy tắc đã mã hóa đưa ra kết luận.',
+  description: 'Đối chiếu mô tả nghiệp vụ với các quy định pháp luật Việt Nam, trích dẫn nguyên văn điều luật.',
+}
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: 'white' },
+    { media: '(prefers-color-scheme: dark)', color: 'black' },
+  ],
 }
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="vi" className={`${sans.variable} ${serif.variable}`}>
+    <html lang="vi" className={`${ui.variable} ${doc.variable}`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body>
-        <AppShell>{children}</AppShell>
+        <Sprite />
+        <ToastProvider>
+          <RulesProvider>
+            <CurrentResultProvider>
+              <AppShell>{children}</AppShell>
+              <SiteFooter />
+              <AskPanel />
+            </CurrentResultProvider>
+          </RulesProvider>
+        </ToastProvider>
       </body>
     </html>
   )
