@@ -2,7 +2,7 @@
 
 TrustAgent reads a short Vietnamese description of a business activity, such as a contract clause, a bond offering or a data breach, and checks it against 16 rules taken from Vietnamese laws and decrees. The machine reads the facts and shows the words each one came from, a person confirms or corrects them, and the Z3 solver decides on the confirmed facts. Each answer is one of four statuses: violation, compliant, needs review (with the questions that would settle it) or out of scope. Every violation quotes the sentence of the law it comes from. A language model can be switched on to help read the text, but it never decides.
 
-![The fact table beside the description: the row "security measures" was read as yes from "mã hóa đã bị xóa từ tháng trước", and those words are highlighted](docs/screenshots/04-erased-before-desktop.png)
+![The confirm step: the description with the words the machine relied on highlighted, beside one question per fact; the machine guessed "yes" for "security measures applied?" from "mã hóa đã bị xóa từ tháng trước", and every guess waits for the person to keep or change it](docs/screenshots/04-erased-before-desktop.png)
 
 Author: Đoàn Hoàng Việt. Tiếng Việt: [README.vi.md](README.vi.md).
 

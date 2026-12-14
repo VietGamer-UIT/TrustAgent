@@ -70,10 +70,6 @@ jobs:
       # Pictures of the main states (and of any e2e failure), kept for a week to review the UI by eye.
       - run: python ../scripts/screenshots.py
         if: always()
-      - name: screenshots to the log (temporary)
-        if: always()
-        working-directory: docs/screenshots
-        run: tar -czf - 04-erased-before-desktop.png 05-erased-after-mobile.png 06-violation-desktop.png 09-history-desktop.png 01-empty-desktop.png 06-violation-mobile.png 09-history-mobile.png 10-rules-desktop.png 11-ask-desktop.png 12-dark-desktop.png 2>/dev/null | base64 -w 200 | sed 's/^/SHOT:/'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -2,7 +2,7 @@
 
 TrustAgent giúp doanh nghiệp nhỏ kiểm tra nhanh một hoạt động có vi phạm quy định nào đã được mã hóa hay không. Bạn mô tả hoạt động bằng vài câu tiếng Việt, ví dụ một điều khoản phạt trong hợp đồng, một đợt chào bán trái phiếu hay một sự cố lộ dữ liệu khách hàng. Máy đọc các dữ kiện trong mô tả và chỉ ra đoạn chữ của từng dữ kiện, bạn xác nhận hoặc sửa, rồi bộ giải logic Z3 kết luận trên dữ kiện đã xác nhận. Kết luận là một trong bốn loại: vi phạm, tuân thủ, cần xem xét thêm hoặc ngoài phạm vi. Mỗi vi phạm kèm nguyên văn câu trong văn bản pháp luật làm căn cứ. Khi thiếu thông tin, hệ thống không đoán mà hỏi lại bạn.
 
-![Bảng dữ kiện bên cạnh mô tả: dòng biện pháp bảo mật được đọc là có từ đoạn "mã hóa đã bị xóa từ tháng trước", đoạn đó được tô sáng](docs/screenshots/04-erased-before-desktop.png)
+![Bước xác nhận: mô tả với những chữ máy dựa vào được tô vàng, bên cạnh mỗi dữ kiện một câu hỏi; máy đoán "Có" cho câu "Đã áp dụng biện pháp bảo mật chưa?" từ đoạn "mã hóa đã bị xóa từ tháng trước", và mọi dự đoán chờ người dùng giữ hoặc sửa](docs/screenshots/04-erased-before-desktop.png)
 
 Tác giả: Đoàn Hoàng Việt. English: [README.md](README.md).
 
