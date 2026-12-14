@@ -22,7 +22,6 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import date
 from fractions import Fraction
-from typing import TypeVar
 
 from pydantic import BaseModel, Field
 
@@ -330,7 +329,6 @@ AFFIRMED, NEGATED, UNSURE, IGNORED = "affirmed", "negated", "unsure", "ignored"
 # _fact(name, value). Outside extract_with_evidence nothing is recorded and _fact just returns the value.
 
 Span = tuple[int, int]
-T = TypeVar("T")
 _PENDING: ContextVar[list[Span] | None] = ContextVar("_PENDING", default=None)
 _SHEET: ContextVar[dict[str, list[Span]] | None] = ContextVar("_SHEET", default=None)
 _SENTENCE_END = re.compile(r"[.;!?\n]")
@@ -352,7 +350,7 @@ def _note(text: str, start: int, end: int) -> None:
         pending.append((start, end))
 
 
-def _fact(name: str, value: T, *, like: tuple[str, ...] = ()) -> T:
+def _fact[T](name: str, value: T, *, like: tuple[str, ...] = ()) -> T:
     """Give the spans read since the last _fact to `name` (plus those of the facts in `like`); return value."""
     sheet, pending = _SHEET.get(), _PENDING.get()
     if sheet is not None and pending is not None:

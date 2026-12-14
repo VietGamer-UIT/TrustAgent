@@ -2,7 +2,7 @@
 
 Usage: python scripts/smoke_prod.py BASE_URL [--wait SECONDS] [--commit SHA]
   BASE_URL  the API's public URL, as the hosting dashboard shows it (required; there is no default)
-  --wait    keep retrying /health this long first (Render free services sleep); default 180
+  --wait    keep retrying /health this long first (a new deploy takes a while to go live); default 180
   --commit  also wait until /health reports this commit (first 7 characters), i.e. the new deploy is live
 
 Checks /health is 200 with this app's JSON body, a protected route without a key or with a wrong key is

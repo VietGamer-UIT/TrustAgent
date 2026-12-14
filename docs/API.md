@@ -68,8 +68,16 @@ Danh sách audit log.
 - query `offset` (integer, optional, at least 0)
 - query `scenario_type` (string, optional)
 - query `status` ("compliant" | "violation" | "needs_review" | "needs_confirmation" | "out_of_scope", optional)
+- query `ids` (string, optional, at most 3700 characters)
 - 200: Successful Response → AuditListResponse
 - 422: Validation Error → HTTPValidationError
+
+### `GET /api/v1/rules`
+
+Các lĩnh vực và quy định đang kiểm.
+
+- Auth: `X-API-Key` header
+- 200: Successful Response → RuleList
 
 ### `POST /api/v1/kiem-tra/upload`
 
@@ -94,6 +102,13 @@ Tra Cuu Luat.
 - 422: Validation Error → HTTPValidationError
 
 ## Schemas
+
+### Area
+
+- `id` (string)
+- `name` (string)
+- `document` (string)
+- `keywords` (list[string]): Từ khoá đưa một mô tả vào lĩnh vực này
 
 ### AuditListResponse
 
@@ -130,6 +145,7 @@ Tra Cuu Luat.
 - `scenario` (string)
 - `violations` (list[Violation])
 - `missing_facts` (list[MissingFact]): Dữ kiện còn thiếu để kết luận
+- `checks` (list[CheckOutcome], optional): Kết quả từng quy tắc của các lĩnh vực đã đối chiếu
 - `explanation` (string): Giải thích tiếng Việt theo mẫu cố định, luôn kèm lưu ý hỗ trợ quyết định
 - `extraction_mode` ("keyword" | "llm")
 - `confidence` (number, 0.0-1.0): Tỷ lệ dữ kiện mà các quy tắc áp dụng cần và mô tả đã nêu; với llm lấy thêm mức nhỏ hơn giữa tỷ lệ này và độ tin cậy mô hình tự báo
@@ -150,6 +166,15 @@ Tra Cuu Luat.
 - `label` (string)
 - `machine_value` (boolean | integer | number)
 - `confirmed_value` (boolean | integer | number)
+
+### CheckOutcome
+
+- `rule` (string)
+- `title` (string)
+- `legal_reference` (string)
+- `scenario` (string)
+- `outcome` ("violated" | "satisfied" | "not_applicable" | "undetermined"): violated: vi phạm; satisfied: đáp ứng; not_applicable: không áp dụng; undetermined: thiếu dữ kiện
+- `missing` (list[string], optional): Dữ kiện còn thiếu để kết luận quy tắc này
 
 ### Evidence
 
@@ -197,6 +222,20 @@ Tra Cuu Luat.
 - `fact` (string)
 - `question` (string): Câu hỏi để người dùng bổ sung
 
+### Rule
+
+- `id` (string)
+- `area` (string)
+- `title` (string)
+- `citation` (string)
+- `quote` (string): Nguyên văn câu trong văn bản làm căn cứ
+- `threshold` (string, optional): Ngưỡng quy tắc kiểm, nếu có
+
+### RuleList
+
+- `areas` (list[Area])
+- `rules` (list[Rule])
+
 ### ScenarioFacts
 
 - `scenario` (string)
@@ -209,6 +248,7 @@ Tra Cuu Luat.
 - `scenario` (string)
 - `violations` (list[Violation])
 - `missing_facts` (list[MissingFact]): Dữ kiện còn thiếu để kết luận
+- `checks` (list[CheckOutcome], optional): Kết quả từng quy tắc của các lĩnh vực đã đối chiếu
 - `explanation` (string): Giải thích tiếng Việt theo mẫu cố định, luôn kèm lưu ý hỗ trợ quyết định
 - `extraction_mode` ("keyword" | "llm")
 - `confidence` (number, 0.0-1.0): Tỷ lệ dữ kiện mà các quy tắc áp dụng cần và mô tả đã nêu; với llm lấy thêm mức nhỏ hơn giữa tỷ lệ này và độ tin cậy mô hình tự báo

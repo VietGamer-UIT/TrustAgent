@@ -2,7 +2,7 @@
 
 TrustAgent giúp doanh nghiệp nhỏ kiểm tra nhanh một hoạt động có vi phạm quy định nào đã được mã hóa hay không. Bạn mô tả hoạt động bằng vài câu tiếng Việt, ví dụ một điều khoản phạt trong hợp đồng, một đợt chào bán trái phiếu hay một sự cố lộ dữ liệu khách hàng. Máy đọc các dữ kiện trong mô tả và chỉ ra đoạn chữ của từng dữ kiện, bạn xác nhận hoặc sửa, rồi bộ giải logic Z3 kết luận trên dữ kiện đã xác nhận. Kết luận là một trong bốn loại: vi phạm, tuân thủ, cần xem xét thêm hoặc ngoài phạm vi. Mỗi vi phạm kèm nguyên văn câu trong văn bản pháp luật làm căn cứ. Khi thiếu thông tin, hệ thống không đoán mà hỏi lại bạn.
 
-![Bảng dữ kiện bên cạnh mô tả: dòng biện pháp bảo mật được đọc là có từ đoạn "mã hóa đã bị xóa từ tháng trước", đoạn đó được tô sáng](docs/screenshots/04-erased-before-desktop.png)
+![Bước xác nhận: mô tả với những chữ máy dựa vào được tô vàng, bên cạnh mỗi dữ kiện một câu hỏi; máy đoán "Có" cho câu "Đã áp dụng biện pháp bảo mật chưa?" từ đoạn "mã hóa đã bị xóa từ tháng trước", và mọi dự đoán chờ người dùng giữ hoặc sửa](docs/screenshots/04-erased-before-desktop.png)
 
 Tác giả: Đoàn Hoàng Việt. English: [README.md](README.md).
 
@@ -31,11 +31,11 @@ Có thể bật Gemini để đọc những câu viết lạ. Gemini chỉ đư�
 
 ## Dùng thử
 
-Cần Python 3.11; giao diện web cần Node 20.9 trở lên.
+Cần Python 3.12; giao diện web cần Node 20.9 trở lên.
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt -r requirements-dev.txt
+.venv\Scripts\python -m pip install -r Backend/requirements.txt -r requirements-dev.txt
 copy .env.example .env
 ```
 
@@ -64,11 +64,17 @@ Giao diện web có trang kiểm tra ba bước (mô tả, rà dữ kiện, kế
 cd Frontend; npm ci; $env:BACKEND_URL="http://127.0.0.1:8000"; $env:BACKEND_API_KEY="<khóa>"; npm run dev
 ```
 
-Mở http://localhost:3000. Khóa API chỉ nằm ở máy chủ Next.js, trình duyệt không nhận được. Lệnh `python scripts/screenshots.py --channel msedge` dựng lại giao diện, chạy với một API mới và lưu ảnh các trạng thái chính ở khổ 1440 px và 375 px vào `docs/screenshots/`.
+Mở http://localhost:3000. Khóa API chỉ nằm ở máy chủ Next.js, trình duyệt không nhận được. Giao diện có ba trang: kiểm tra, nhật ký các lần kiểm tra trên trình duyệt này, và các quy định đang kiểm. Thiết kế ghi trong [DESIGN.md](DESIGN.md). Lệnh `python scripts/screenshots.py --channel msedge` dựng lại giao diện, chạy với một API mới và lưu ảnh các trạng thái chính ở khổ 1440 px và 375 px vào `docs/screenshots/`.
 
 Muốn chạy cả hệ thống bằng Docker, điền `POSTGRES_PASSWORD`, `TRUSTAGENT_API_KEYS`, `FRONTEND_API_KEY` (một trong các khóa ở trên), `BASIC_AUTH_USER` và `BASIC_AUTH_PASSWORD` vào `.env`, rồi chạy `docker compose up --build`. Giao diện ở cổng 3000, có mật khẩu.
 
 Danh sách đầy đủ các API nằm ở [docs/API.md](docs/API.md).
+
+## Đưa lên mạng
+
+Cả hai phần chạy trên gói Hobby miễn phí của Vercel, thành hai project lấy từ cùng repo này: project có Root Directory `Backend` cho API và project có Root Directory `Frontend` cho giao diện. Function của Vercel không giữ file giữa các request, nên nhật ký nằm trong một cơ sở dữ liệu Postgres miễn phí của Neon; trên Vercel, API không chịu khởi động với SQLite. Các bước làm, biến môi trường của từng project và chuyện gì xảy ra khi hết hạn mức miễn phí nằm ở [docs/DEPLOY.md](docs/DEPLOY.md).
+
+`scripts/load_test.py` cho nhiều người chạy kiểm tra hai bước cùng lúc (tải danh sách quy định, đọc dữ kiện, xác nhận, mở bản ghi) rồi in thời gian phản hồi theo phân vị và các mã trạng thái. Tôi đã chạy 1.000 người bắt đầu trong vòng 10 giây, gọi vào một tiến trình API trên máy 4 lõi với Postgres chạy cùng máy: 997 lần kiểm tra xong, 3 lần mất kết nối ở phía client, máy chủ không ghi lỗi nào. Một lần kiểm tra trọn vẹn mất 27,5 giây ở trung vị, vì mọi request phải xếp hàng chờ một tiến trình đó. Trên Vercel mỗi request có instance function riêng, nên các con số này không dự báo được bản deploy; sau khi deploy hãy chạy lại script với địa chỉ thật.
 
 ## Độ chính xác khi đọc mô tả
 

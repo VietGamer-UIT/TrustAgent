@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from api import b2b, facts, forensics
+from api import b2b, facts, forensics, rules
 from api.security import SecurityMiddleware, parse_api_keys
 from forensics.config import Settings, get_settings
 from forensics.database.session import Database
@@ -30,13 +30,18 @@ def _check_security_settings(settings: Settings) -> dict[str, str]:
             raise RuntimeError("APP_ENV=production needs TRUSTAGENT_API_KEYS (tenant:key,...).")
     elif not keys and not settings.allow_insecure_dev:
         raise RuntimeError("Set TRUSTAGENT_API_KEYS, or ALLOW_INSECURE_DEV=true to run locally without keys.")
+    if settings.serverless and settings.database_url.startswith("sqlite"):
+        raise RuntimeError(
+            "On Vercel, set DATABASE_URL to a Postgres database (for example Neon). "
+            "A function has no disk that keeps a SQLite file between requests or instances."
+        )
     return keys
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     keys = _check_security_settings(settings)
-    db = Database(settings.database_url)
+    db = Database(settings.database_url, serverless=settings.serverless)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
@@ -57,8 +62,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.db = db
     app.state.pipeline = AuditPipeline(settings)
 
-    # Render sets RENDER_GIT_COMMIT; the smoke test compares it with the commit just merged.
-    commit = os.environ.get("RENDER_GIT_COMMIT", "")[:7]
+    # Vercel sets VERCEL_GIT_COMMIT_SHA; the smoke test compares it with the commit just merged.
+    commit = os.environ.get("VERCEL_GIT_COMMIT_SHA", "")[:7]
 
     @app.get("/health", tags=["ops"])
     async def health() -> dict[str, str]:
@@ -67,6 +72,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(facts.router)
     app.include_router(b2b.router)
     app.include_router(forensics.router)
+    app.include_router(rules.router)
     if settings.enable_legacy_document_flow:
         from legacy.routes import router as legacy_router
 

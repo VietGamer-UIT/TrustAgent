@@ -45,25 +45,28 @@ for (const [size, viewport] of Object.entries(SIZES)) {
   }
   const describe = async (text) => {
     await page.goto(BASE + '/')
-    await page.getByLabel('Mô tả hành vi hoặc giao dịch').fill(text)
+    await page.getByLabel('Mô tả việc cần kiểm tra').fill(text)
   }
+  const confirmHeading = () => page.getByRole('heading', { name: 'Kiểm lại những gì máy đọc được' })
   const read = async (text) => {
     await describe(text)
-    await page.getByRole('button', { name: 'Đọc dữ kiện' }).click()
-    await page.getByRole('heading', { name: 'Rà dữ kiện máy đã đọc' }).waitFor()
+    await page.getByRole('button', { name: 'Kiểm tra', exact: true }).click()
+    await confirmHeading().waitFor()
   }
   const choice = (question) => page.getByRole('radiogroup', { name: question })
   // Keep each value the machine proposed (dashed choice) and nobody has confirmed yet, as a person would.
   const confirmAssumed = async () => {
-    const guesses = page
-      .locator('label:has(.sr-only:text("chưa xác nhận")), button:text-is("Đúng")')
-      .locator('visible=true')
+    const guesses = page.locator('.qs .seg button.guess, .qs .numf button:text-is("Đúng")').locator('visible=true')
     for (let i = 0; i < 40 && (await guesses.count()); i++) await guesses.first().click()
+  }
+  const result = async () => {
+    await page.getByRole('button', { name: 'Xem kết quả' }).click()
+    await page.getByRole('complementary', { name: 'Thao tác với kết quả' }).waitFor()
   }
 
   await step('empty', async () => {
     await page.goto(BASE + '/')
-    await page.getByRole('button', { name: 'Đọc dữ kiện' }).waitFor()
+    await page.getByRole('heading', { name: 'Kiểm tra một nghiệp vụ' }).waitFor()
     await shot('01-empty')
   })
 
@@ -75,17 +78,17 @@ for (const [size, viewport] of Object.entries(SIZES)) {
       await route.continue()
     })
     await describe(ERASED)
-    await page.getByRole('button', { name: 'Đọc dữ kiện' }).click()
+    await page.getByRole('button', { name: 'Kiểm tra', exact: true }).click()
     await page.getByRole('button', { name: 'Đang đọc mô tả…' }).waitFor()
     await shot('02-reading')
     release()
-    await page.getByRole('heading', { name: 'Rà dữ kiện máy đã đọc' }).waitFor()
+    await confirmHeading().waitFor()
     await page.unroute('**/api/v1/facts/extract')
   })
 
   await step('unclear rows', async () => {
     await read(UNCLEAR)
-    await page.getByText(/Còn \d+ dòng cần trả lời/).waitFor()
+    await page.getByText(/Còn \d+ dòng cần xác nhận/).waitFor()
     await shot('03-unclear-rows')
   })
 
@@ -94,38 +97,59 @@ for (const [size, viewport] of Object.entries(SIZES)) {
     const security = choice(/biện pháp bảo mật/)
     await security.hover()
     await shot('04-erased-before', { keepPointer: true })
-    await security.locator('label', { hasText: /^Không$/ }).click()
-    await page.getByText(/Đã sửa: Không/).waitFor()
+    await security.getByRole('radio', { name: /^Không/ }).click()
+    await page.getByText('Bạn đã sửa').first().waitFor()
     await confirmAssumed()
     await shot('05-erased-after')
-    await page.getByRole('button', { name: 'Xem kết luận' }).click()
-    await page.getByRole('heading', { name: 'Vi phạm', exact: true }).waitFor()
+    await result()
     await shot('06-violation')
   })
 
   await step('compliant', async () => {
     await read(COMPLIANT)
     await confirmAssumed()
-    const verdict = page.getByRole('button', { name: 'Xem kết luận' })
-    if (await verdict.isDisabled()) throw new Error('compliant example still has open questions')
-    await verdict.click()
-    await page.getByRole('heading', { name: 'Tuân thủ các quy tắc đã kiểm tra' }).waitFor()
+    if (await page.getByRole('button', { name: 'Xem kết quả' }).isDisabled())
+      throw new Error('compliant example still has open questions')
+    await result()
+    await page.getByText(/Đáp ứng \d+ quy định đã đối chiếu/).waitFor()
     await shot('07-compliant')
   })
 
   await step('network error', async () => {
     await page.route('**/api/v1/facts/extract', (route) => route.abort('internetdisconnected'))
     await describe(ERASED)
-    await page.getByRole('button', { name: 'Đọc dữ kiện' }).click()
-    await page.getByRole('alert').filter({ hasText: 'Chưa thực hiện được' }).waitFor()
+    await page.getByRole('button', { name: 'Kiểm tra', exact: true }).click()
+    await page.getByRole('alert').filter({ hasText: 'Không kết nối được máy chủ' }).waitFor()
     await shot('08-network-error')
     await page.unroute('**/api/v1/facts/extract')
   })
 
-  await step('history', async () => {
+  await step('log', async () => {
     await page.goto(BASE + '/audit-trail')
-    await page.locator('ol li').first().waitFor()
+    await page.locator('ol.rows > li').first().waitFor()
     await shot('09-history')
+  })
+
+  await step('rules', async () => {
+    await page.goto(BASE + '/quy-dinh')
+    await page.locator('article.rule').first().waitFor()
+    await shot('10-rules')
+  })
+
+  await step('ask', async () => {
+    await page.goto(BASE + '/')
+    await page.getByRole('button', { name: 'Hỏi TrustAgent' }).click()
+    const panel = page.getByRole('dialog', { name: 'Hỏi TrustAgent' })
+    await panel.getByRole('button', { name: 'Phạt hợp đồng tối đa bao nhiêu?' }).click()
+    await panel.getByText(/Điều 301/).first().waitFor()
+    await shot('11-ask')
+  })
+
+  await step('dark theme', async () => {
+    await page.goto(BASE + '/')
+    await page.getByRole('radio', { name: 'Tối' }).click()
+    await shot('12-dark')
+    await page.getByRole('radio', { name: 'Theo hệ thống' }).or(page.getByRole('radio').first()).first().click()
   })
 
   await context.close()

@@ -31,7 +31,7 @@ def main() -> int:
     fe = ROOT / "Frontend"
     with tempfile.TemporaryDirectory(prefix="ta-shots-", ignore_cleanup_errors=True) as tmp:
         key = secrets.token_urlsafe(24)
-        with _api_server(sys.executable, Path(tmp), key, "screenshots") as api:
+        with _api_server(sys.executable, Path(tmp), key, "screenshots", rate_limit=1000) as api:
             if api is None:
                 return 1
             password = secrets.token_urlsafe(16)
@@ -43,6 +43,7 @@ def main() -> int:
                 "BASIC_AUTH_USER": "shots",
                 "BASIC_AUTH_PASSWORD": password,
                 "PORT": str(port),
+                "UI_WRITES_PER_MINUTE": "1000",
             }
             if subprocess.run([npm, "run", "build"], cwd=fe, env=env).returncode != 0:
                 return 1

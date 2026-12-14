@@ -2,7 +2,7 @@
 
 TrustAgent reads a short Vietnamese description of a business activity, such as a contract clause, a bond offering or a data breach, and checks it against 16 rules taken from Vietnamese laws and decrees. The machine reads the facts and shows the words each one came from, a person confirms or corrects them, and the Z3 solver decides on the confirmed facts. Each answer is one of four statuses: violation, compliant, needs review (with the questions that would settle it) or out of scope. Every violation quotes the sentence of the law it comes from. A language model can be switched on to help read the text, but it never decides.
 
-![The fact table beside the description: the row "security measures" was read as yes from "mã hóa đã bị xóa từ tháng trước", and those words are highlighted](docs/screenshots/04-erased-before-desktop.png)
+![The confirm step: the description with the words the machine relied on highlighted, beside one question per fact; the machine guessed "yes" for "security measures applied?" from "mã hóa đã bị xóa từ tháng trước", and every guess waits for the person to keep or change it](docs/screenshots/04-erased-before-desktop.png)
 
 Author: Đoàn Hoàng Việt. Tiếng Việt: [README.vi.md](README.vi.md).
 
@@ -40,13 +40,13 @@ Why the person is in the loop: a keyword reader sees "mã hóa" in "mã hóa đ�
 
 ## Run it
 
-You need Python 3.11. The web UI needs Node 20.9 or later (CI, Docker and Render use 22).
+You need Python 3.12. The web UI needs Node 20.9 or later (CI and Docker use 22).
 
 Locally, with a development key setup:
 
 ```bash
 python -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt   # Windows: .venv\Scripts\python
+.venv/bin/python -m pip install -r Backend/requirements.txt -r requirements-dev.txt   # Windows: .venv\Scripts\python
 cp .env.example .env    # set TRUSTAGENT_API_KEYS=demo:<a long random key>
 cd Backend && ../.venv/bin/python -m uvicorn main:app --port 8000
 ```
@@ -91,11 +91,17 @@ cd Frontend && npm ci
 BACKEND_URL=http://127.0.0.1:8000 BACKEND_API_KEY=<your key> npm run dev    # http://localhost:3000
 ```
 
-The browser never sees the key: the Next.js server adds it when it forwards the four routes the UI uses (`facts/extract`, `facts/verify`, the audit log list and one audit record) to the backend. `python scripts/screenshots.py --channel msedge` rebuilds the UI, runs it against a fresh API and saves the main states at 1440 px and 375 px to `docs/screenshots/`.
+The browser never sees the key: the Next.js server adds it when it forwards the five routes the UI uses (`facts/extract`, `facts/verify`, the rule list, audit records by id and one audit record) to the backend. The UI has three pages: the check, the audit log of this browser's checks, and the rules it checks against. Its design is in [DESIGN.md](DESIGN.md). `python scripts/screenshots.py --channel msedge` rebuilds the UI, runs it against a fresh API and saves the main states at 1440 px and 375 px to `docs/screenshots/`.
 
 With Docker, fill `POSTGRES_PASSWORD`, `TRUSTAGENT_API_KEYS`, `FRONTEND_API_KEY` (one of those keys) and `BASIC_AUTH_USER` / `BASIC_AUTH_PASSWORD` in `.env`, then run `docker compose up --build`. The UI is on port 3000 behind basic auth.
 
 The full API reference is [docs/API.md](docs/API.md), generated from the OpenAPI schema.
+
+## Put it online
+
+Both halves run on Vercel's free Hobby plan, as two Vercel projects built from this repo: one with Root Directory `Backend` for the API and one with `Frontend` for the web UI. Vercel functions keep no files between requests, so the audit log lives in a free Neon Postgres database. On Vercel the API refuses to start with SQLite. The steps, the variables each project needs and what happens when a free limit runs out are in [docs/DEPLOY.md](docs/DEPLOY.md), in Vietnamese.
+
+`scripts/load_test.py` runs the two-step check for many people at once (rule list, extract, verify, log entry) and prints latency percentiles and status codes. I ran it with 1,000 people started within 10 seconds against one API process on a 4-core machine with a local Postgres: 997 checks finished, 3 lost their connection on the client side, and the server logged no error. A full check took 27.5 seconds at the median, because every request waited for that one process. On Vercel each request gets its own function instance, so these numbers do not predict the deployed site; run the script against it after deploying.
 
 ## How well it reads Vietnamese
 

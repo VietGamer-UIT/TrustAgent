@@ -22,6 +22,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -128,7 +129,7 @@ def step_smoke_and_pip_check() -> None:
     with tempfile.TemporaryDirectory(prefix="ta-smoke-", ignore_cleanup_errors=True) as tmp:
         venv = Path(tmp) / "venv"
         if uv:
-            created = run([uv, "venv", "--quiet", "--python", "3.11", str(venv)]) == 0
+            created = run([uv, "venv", "--quiet", "--python", "3.12", str(venv)]) == 0
         else:
             created = run([PY, "-m", "venv", str(venv)]) == 0
         vpy = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -137,11 +138,13 @@ def step_smoke_and_pip_check() -> None:
             record("pip check", "NOT RUN", "no clean venv")
             return
         if uv:
-            installed = run([uv, "pip", "install", "--quiet", "--python", str(vpy), "-r", "requirements.txt"]) == 0
+            installed = (
+                run([uv, "pip", "install", "--quiet", "--python", str(vpy), "-r", "Backend/requirements.txt"]) == 0
+            )
             check = [uv, "pip", "check", "--python", str(vpy)]
         else:
             run([str(vpy), "-m", "pip", "install", "--quiet", "--upgrade", "pip"])
-            installed = run([str(vpy), "-m", "pip", "install", "--quiet", "-r", "requirements.txt"]) == 0
+            installed = run([str(vpy), "-m", "pip", "install", "--quiet", "-r", "Backend/requirements.txt"]) == 0
             check = [str(vpy), "-m", "pip", "check"]
         if not installed:
             record("smoke", "FAIL", "pip install failed")
@@ -171,7 +174,7 @@ def step_smoke_and_pip_check() -> None:
 
 
 @contextlib.contextmanager
-def _api_server(python: str, tmp: Path, key: str, step: str):
+def _api_server(python: str, tmp: Path, key: str, step: str, rate_limit: int = 60):
     """Run the API in production mode on a free port; yields its base URL, or None (step recorded FAIL)."""
     port = _free_port()
     env = {
@@ -189,7 +192,7 @@ def _api_server(python: str, tmp: Path, key: str, step: str):
         TRUSTAGENT_LLM_EXTRACTION="false",
         ALLOW_INSECURE_DEV="false",
         ENABLE_LEGACY_DOCUMENT_FLOW="false",
-        RATE_LIMIT_PER_MINUTE="60",
+        RATE_LIMIT_PER_MINUTE=str(rate_limit),
         MAX_REQUEST_BYTES="65536",
         REQUEST_TIMEOUT_S="30",
         Z3_TIMEOUT_MS="5000",
@@ -278,10 +281,30 @@ def step_frontend() -> None:
     ok = run([npm, "ci", "--no-audit", "--no-fund"], cwd=fe) == 0 and run([npm, "run", "build"], cwd=fe, env=env) == 0
     record("frontend build", "PASS" if ok else "FAIL")
     node = shutil.which("node") or "node"
-    units = [
-        run([node, "--no-warnings", "--experimental-strip-types", f"scripts/{check}"], cwd=fe)
-        for check in ("check-backend-url.mjs", "check-labels.mjs")
+    rules_json = Path(tempfile.mkdtemp(prefix="ta-rules-")) / "rules.json"  # what GET /api/v1/rules serves
+    dumped = run(
+        [
+            sys.executable,
+            "-c",
+            "import asyncio, sys; from api.rules import list_rules; "
+            "open(sys.argv[1], 'w', encoding='utf-8').write(asyncio.run(list_rules()).model_dump_json())",
+            str(rules_json),
+        ],
+        cwd=ROOT / "Backend",
+    )
+    checks = [
+        ["check-backend-url.mjs"],
+        ["check-labels.mjs"],
+        ["check-proxy.mjs"],
+        ["check-style.mjs"],
+        ["check-pdf.mjs"],
     ]
+    checks.append(["check-ask.mjs", str(rules_json)])
+    units = [dumped] + [
+        run([node, "--no-warnings", "--experimental-strip-types", f"scripts/{check[0]}", *check[1:]], cwd=fe)
+        for check in checks
+    ]
+    shutil.rmtree(rules_json.parent, ignore_errors=True)
     record("frontend unit checks", "PASS" if not any(units) else "FAIL")
     if not ok:
         record("client bundle has no secrets", "FAIL", "build failed, nothing to scan")
@@ -300,7 +323,8 @@ def _frontend_e2e(npm: str, fe: Path, password: str) -> None:
     """Start the built UI in front of a real API and probe basic auth, CSRF guards, caching and the two-step flow."""
     with tempfile.TemporaryDirectory(prefix="ta-ui-", ignore_cleanup_errors=True) as tmp:
         key = secrets.token_urlsafe(24)
-        with _api_server(sys.executable, Path(tmp), key, "frontend e2e") as api:
+        # The browser test checks often in a few minutes; the API's per-key limit is tested in its own step.
+        with _api_server(sys.executable, Path(tmp), key, "frontend e2e", rate_limit=1000) as api:
             if api is not None:
                 _frontend_e2e_against(npm, fe, password, api, key)
 
@@ -316,6 +340,7 @@ def _frontend_e2e_against(npm: str, fe: Path, password: str, api: str, key: str)
         "BACKEND_API_KEY": key,
         "BASIC_AUTH_USER": "verify",
         "BASIC_AUTH_PASSWORD": password,
+        "UI_WRITES_PER_MINUTE": "1000",
     }
     token = base64.b64encode(f"verify:{password}".encode()).decode()
     auth = {"Authorization": f"Basic {token}"}
@@ -358,6 +383,9 @@ def _frontend_e2e_against(npm: str, fe: Path, password: str, api: str, key: str)
             )[0]
             == 403,
             "unlisted route -> 404": _request("POST", f"{base}/api/v1/audit", body, same_site)[0] == 404,
+            "log list without ids -> 404": _request("GET", f"{base}/api/v1/forensics/audit?limit=5", headers=auth)[0]
+            == 404,
+            "rule list via proxy -> 200": _request("GET", f"{base}/api/v1/rules", headers=auth)[0] == 200,
             "old one-step UI route -> 404": _request(
                 "POST", f"{base}/api/v1/forensics/verify", json.dumps({"user_input": UI_ERASED}).encode(), same_site
             )[0]
@@ -371,8 +399,37 @@ def _frontend_e2e_against(npm: str, fe: Path, password: str, api: str, key: str)
         }
     finally:
         _stop_tree(proc)
+    checks.update(_public_trial(npm, fe, env, body))
     failed = [name for name, ok in {**refusals, **checks}.items() if not ok]
     record("frontend e2e", "FAIL" if failed else "PASS", "; ".join(failed))
+
+
+def _public_trial(npm: str, fe: Path, env: dict, body: bytes) -> dict[str, bool]:
+    """PUBLIC_TRIAL=true with no basic auth: pages open to everyone, every proxy guard still on."""
+    port = _free_port()
+    base = f"http://127.0.0.1:{port}"
+    trial_env = {**env, "PORT": str(port), "PUBLIC_TRIAL": "true", "BASIC_AUTH_USER": "", "BASIC_AUTH_PASSWORD": ""}
+    proc = subprocess.Popen([npm, "start"], cwd=fe, env=trial_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        if not _wait_for(f"{base}/healthz"):
+            return {"public trial: next start answers": False}
+        url = f"{base}/api/v1/facts/extract"
+        as_json = {"Content-Type": "application/json"}
+        return {
+            "public trial: page open without auth": _request("GET", base + "/")[0] == 200,
+            "public trial: same-origin check works": _request(
+                "POST", url, body, {**as_json, "Origin": base, "Sec-Fetch-Site": "same-origin"}
+            )[0]
+            == 200,
+            "public trial: cross-site POST -> 403": _request(
+                "POST", url, body, {**as_json, "Sec-Fetch-Site": "cross-site"}
+            )[0]
+            == 403,
+            "public trial: log list without ids -> 404": _request("GET", f"{base}/api/v1/forensics/audit?limit=5")[0]
+            == 404,
+        }
+    finally:
+        _stop_tree(proc)
 
 
 def _ui_in_browser(fe: Path, base: str, password: str) -> bool:
@@ -417,7 +474,8 @@ def _two_step_through_proxy(base: str, body: bytes, headers: dict) -> dict[str, 
     status, _, raw = _request("POST", f"{base}/api/v1/facts/verify", payload, headers)
     verdict = json.loads(raw) if status == 200 else {}
     again = _request("POST", f"{base}/api/v1/facts/verify", payload, headers)[0]
-    status_log, _, raw_log = _request("GET", f"{base}/api/v1/forensics/audit?limit=5", headers=headers)
+    ids = urllib.parse.urlencode({"ids": verdict.get("audit_id", "")})
+    status_log, _, raw_log = _request("GET", f"{base}/api/v1/forensics/audit?{ids}", headers=headers)
     logged = json.loads(raw_log)["items"] if status_log == 200 else []
     return {
         "extract shows the misleading words as evidence": misread.get("value") is True

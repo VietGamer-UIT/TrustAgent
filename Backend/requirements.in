@@ -1,5 +1,5 @@
 # Direct runtime dependencies of the API. Compile with:
-#   uv pip compile requirements.in -o requirements.txt --python-version 3.11
+#   uv pip compile Backend/requirements.in -o Backend/requirements.txt --python-version 3.12 --universal
 fastapi
 uvicorn[standard]
 pydantic

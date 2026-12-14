@@ -36,6 +36,7 @@ class AuditRepository:
         changed_facts: list[dict[str, Any]] | None = None,
     ) -> AuditLog:
         fields = asdict(outcome)
+        fields.pop("checks", None)  # per-rule outcomes go back to the caller; the record keeps violations
         audit = AuditLog(
             id=str(uuid.uuid4()),
             tenant_id=self._tenant,
@@ -55,8 +56,12 @@ class AuditRepository:
         stmt = select(AuditLog).where(AuditLog.id == audit_id, AuditLog.tenant_id == self._tenant)
         return (await self._db.execute(stmt)).scalar_one_or_none()
 
-    def _filtered(self, stmt: Select, scenario_type: str | None, status: str | None) -> Select:
+    def _filtered(
+        self, stmt: Select, scenario_type: str | None, status: str | None, ids: list[str] | None = None
+    ) -> Select:
         stmt = stmt.where(AuditLog.tenant_id == self._tenant)
+        if ids is not None:
+            stmt = stmt.where(AuditLog.id.in_(ids))
         if scenario_type is not None:
             stmt = stmt.where(AuditLog.scenario_type == scenario_type)
         if status is not None:
@@ -64,12 +69,18 @@ class AuditRepository:
         return stmt
 
     async def list_recent(
-        self, *, limit: int, offset: int, scenario_type: str | None = None, status: str | None = None
+        self,
+        *,
+        limit: int,
+        offset: int,
+        scenario_type: str | None = None,
+        status: str | None = None,
+        ids: list[str] | None = None,
     ) -> tuple[list[AuditLog], int]:
         """One page of the tenant's records (newest first) and the total matching the same filters."""
-        page = self._filtered(select(AuditLog), scenario_type, status)
+        page = self._filtered(select(AuditLog), scenario_type, status, ids)
         page = page.order_by(desc(AuditLog.created_at)).limit(limit).offset(offset)
-        count = self._filtered(select(func.count()).select_from(AuditLog), scenario_type, status)
+        count = self._filtered(select(func.count()).select_from(AuditLog), scenario_type, status, ids)
         items = list((await self._db.execute(page)).scalars().all())
         return items, (await self._db.execute(count)).scalar_one()
 

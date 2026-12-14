@@ -39,6 +39,8 @@ class AuditOutcome:
     status: str
     violations: list[dict[str, Any]] = field(default_factory=list)
     missing_facts: list[dict[str, str]] = field(default_factory=list)
+    # Every rule of the judged areas and how it came out; returned to the caller, not stored.
+    checks: list[dict[str, Any]] = field(default_factory=list)
     explanation: str = ""
     extraction_mode: str = "keyword"
     confidence: float = 1.0
@@ -157,6 +159,18 @@ class AuditPipeline:
                 for r in s.evaluation.violations
             ],
             missing_facts=[{"scenario": a, "fact": f, "question": q} for a, f, q in missing],
+            checks=[
+                {
+                    "rule": r.check.id,
+                    "title": r.check.title,
+                    "legal_reference": r.check.citation,
+                    "scenario": s.evaluation.scenario.value,
+                    "outcome": r.outcome.value,
+                    "missing": list(r.missing),
+                }
+                for s in sections
+                for r in s.evaluation.results
+            ],
             explanation=explain(sections, status, machine_read=machine_read),
             extraction_mode=parsed[0].extraction_mode,
             confidence=round(confidence, 2),

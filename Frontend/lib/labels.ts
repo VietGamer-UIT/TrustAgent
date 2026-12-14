@@ -1,40 +1,47 @@
 // Words shown for statuses, areas and fact readings. Status is always said in words; colour only repeats it.
-import type { AuditStatus, FactRow, FactValue } from '@/lib/api'
+import type { AuditStatus, CheckOutcomeKind, FactRow, FactValue } from '@/lib/api'
 
 export const STATUS_LABELS: Record<AuditStatus, string> = {
-  violation: 'Vi phạm',
-  compliant: 'Tuân thủ các quy tắc đã kiểm tra',
-  needs_review: 'Cần xem xét thêm',
-  needs_confirmation: 'Chưa thấy vi phạm, dữ kiện chưa được xác nhận',
-  out_of_scope: 'Ngoài phạm vi kiểm tra',
+  violation: 'Có vi phạm',
+  needs_review: 'Chưa đủ thông tin',
+  compliant: 'Không thấy vi phạm',
+  needs_confirmation: 'Chưa ai xác nhận',
+  out_of_scope: 'Chưa hỗ trợ',
 }
 
-/** One sentence under the status, saying what it means for the reader. */
+/** One sentence on what the status means, for history rows and exports. */
 export const STATUS_MEANING: Record<AuditStatus, string> = {
   violation: 'Dữ kiện đã xác nhận cho thấy ít nhất một quy tắc bị vi phạm.',
   compliant: 'Với dữ kiện đã xác nhận, mọi quy tắc áp dụng cho mô tả này đều được đáp ứng.',
   needs_review: 'Còn dữ kiện chưa rõ, nên chưa kết luận được. Các câu hỏi còn mở nằm bên dưới.',
-  needs_confirmation: 'Kiểm tra một bước, chưa ai xác nhận dữ kiện, nên đây chưa phải kết luận tuân thủ.',
+  needs_confirmation: 'Kiểm tra một bước, dữ kiện chưa được xác nhận, nên đây chưa phải kết luận tuân thủ.',
   out_of_scope: 'Mô tả không thuộc lĩnh vực nào TrustAgent kiểm tra.',
 }
 
 export const STATUSES: AuditStatus[] = ['violation', 'needs_review', 'compliant', 'needs_confirmation', 'out_of_scope']
 
-export const SCENARIO_LABELS: Record<string, string> = {
-  vn_data_protection: 'Bảo vệ dữ liệu cá nhân (NĐ 356/2025)',
-  vn_data_law: 'Dữ liệu quan trọng, dữ liệu cốt lõi (NĐ 165/2025)',
-  vn_bond: 'Trái phiếu doanh nghiệp riêng lẻ (NĐ 200/2026)',
-  vn_tax_mgmt: 'Quản lý thuế (NĐ 252/2026)',
-  vn_tax_register: 'Đăng ký thuế (TT 90/2026)',
-  vn_contract_penalty: 'Phạt vi phạm hợp đồng (Điều 301 Luật Thương mại 2005)',
-  unknown: 'Chưa xác định',
+/** Colour class and mascot pose for each status (DESIGN.md 6.3, 10.2). Words always carry the status too. */
+export const STATUS_TONE: Record<AuditStatus, 't-v' | 't-ok' | 't-open' | 't-na'> = {
+  violation: 't-v',
+  needs_review: 't-open',
+  compliant: 't-ok',
+  needs_confirmation: 't-open',
+  out_of_scope: 't-na',
+}
+export const STATUS_POSE: Record<AuditStatus, 0 | 1 | 2 | 3 | 4> = {
+  violation: 2,
+  needs_review: 3,
+  needs_confirmation: 3,
+  compliant: 4,
+  out_of_scope: 0,
 }
 
-export const AREAS = Object.keys(SCENARIO_LABELS).filter((s) => s !== 'unknown')
-
-export function scenarioLabel(scenario: string | null | undefined): string {
-  if (!scenario) return SCENARIO_LABELS.unknown
-  return SCENARIO_LABELS[scenario] ?? scenario
+/** Words and mark for one rule's outcome (DESIGN.md 10.2). */
+export const OUTCOME: Record<CheckOutcomeKind, { label: string; cls: 'v' | 'ok' | 'open' | 'na' }> = {
+  violated: { label: 'Vi phạm', cls: 'v' },
+  satisfied: { label: 'Đáp ứng', cls: 'ok' },
+  undetermined: { label: 'Thiếu thông tin', cls: 'open' },
+  not_applicable: { label: 'Không áp dụng', cls: 'na' },
 }
 
 export const FACT_STATUS_LABELS: Record<FactRow['status'], string> = {

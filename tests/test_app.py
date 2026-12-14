@@ -14,7 +14,7 @@ def test_health_ok(client):
 
 
 def test_health_reports_the_deployed_commit(tmp_path, monkeypatch):
-    monkeypatch.setenv("RENDER_GIT_COMMIT", "0123456789abcdef")
+    monkeypatch.setenv("VERCEL_GIT_COMMIT_SHA", "0123456789abcdef")
     with TestClient(create_app(make_settings(tmp_path))) as c:
         assert c.get("/health").json()["commit"] == "0123456"
 
@@ -32,6 +32,7 @@ def test_audit_returns_schema_without_llm_key(client):
         "is_compliant",
         "violations",
         "missing_facts",
+        "checks",
         "explanation",
         "extraction_mode",
         "confidence",

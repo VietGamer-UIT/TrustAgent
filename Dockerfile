@@ -1,5 +1,5 @@
 # Backend image: FastAPI app served by uvicorn as a non-root user.
-FROM python:3.11-slim
+FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -7,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     DATABASE_URL=sqlite+aiosqlite:////app/data/trustagent.db
 
 WORKDIR /app
-COPY requirements.txt .
+COPY Backend/requirements.txt .
 RUN pip install -r requirements.txt
 
 COPY Backend/ ./Backend/
