@@ -22,7 +22,7 @@ BETA = {"X-API-Key": KEYS["beta"]}
 def _no_shell_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     """Settings read the process environment too; a developer's `ALLOW_INSECURE_DEV=true` or a different
     rate limit must not change what the tests see."""
-    names = {name.upper() for name in Settings.model_fields} | {"GEMINI_API_KEY", "GOOGLE_API_KEY"}
+    names = {name.upper() for name in Settings.model_fields} | {"GEMINI_API_KEY", "GOOGLE_API_KEY", "VERCEL"}
     for name in names:
         monkeypatch.delenv(name, raising=False)
 

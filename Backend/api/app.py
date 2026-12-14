@@ -30,13 +30,18 @@ def _check_security_settings(settings: Settings) -> dict[str, str]:
             raise RuntimeError("APP_ENV=production needs TRUSTAGENT_API_KEYS (tenant:key,...).")
     elif not keys and not settings.allow_insecure_dev:
         raise RuntimeError("Set TRUSTAGENT_API_KEYS, or ALLOW_INSECURE_DEV=true to run locally without keys.")
+    if settings.serverless and settings.database_url.startswith("sqlite"):
+        raise RuntimeError(
+            "On Vercel, set DATABASE_URL to a Postgres database (for example Neon). "
+            "A function has no disk that keeps a SQLite file between requests or instances."
+        )
     return keys
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     keys = _check_security_settings(settings)
-    db = Database(settings.database_url)
+    db = Database(settings.database_url, serverless=settings.serverless)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
@@ -57,8 +62,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.db = db
     app.state.pipeline = AuditPipeline(settings)
 
-    # Render sets RENDER_GIT_COMMIT; the smoke test compares it with the commit just merged.
-    commit = os.environ.get("RENDER_GIT_COMMIT", "")[:7]
+    # Vercel sets VERCEL_GIT_COMMIT_SHA; the smoke test compares it with the commit just merged.
+    commit = os.environ.get("VERCEL_GIT_COMMIT_SHA", "")[:7]
 
     @app.get("/health", tags=["ops"])
     async def health() -> dict[str, str]:

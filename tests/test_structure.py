@@ -155,6 +155,10 @@ def _example_vars(path: Path) -> set[str]:
     return set(re.findall(r"^([A-Z][A-Z0-9_]*)=", path.read_text(encoding="utf-8"), re.M))
 
 
+# Set by the hosting platform itself, never by the operator.
+PLATFORM_SET = {"VERCEL"}
+
+
 def test_env_example_lists_every_backend_setting():
     from forensics.config import Settings
 
@@ -162,7 +166,7 @@ def test_env_example_lists_every_backend_setting():
     for name, field in Settings.model_fields.items():
         choices = getattr(field.validation_alias, "choices", None)
         names.update(str(c).upper() for c in choices) if choices else names.add(name.upper())
-    assert names - _example_vars(ROOT / ".env.example") == set()
+    assert names - PLATFORM_SET - _example_vars(ROOT / ".env.example") == set()
 
 
 def test_frontend_env_example_lists_every_server_variable():
@@ -170,7 +174,7 @@ def test_frontend_env_example_lists_every_server_variable():
     for p in tracked_files():
         if p.startswith("Frontend/") and p.endswith((".ts", ".tsx", ".js")):
             used.update(re.findall(r"process\.env\.([A-Z][A-Z0-9_]*)", (ROOT / p).read_text(encoding="utf-8")))
-    used -= {"NODE_ENV", "NEXT_RUNTIME"}  # set by Node and Next.js, not by the operator
+    used -= {"NODE_ENV", "NEXT_RUNTIME"} | PLATFORM_SET  # set by Node, Next.js or Vercel, not by the operator
     assert not {v for v in used if v.startswith("NEXT_PUBLIC_")}, "the browser bundle must not read env vars"
     assert used - _example_vars(ROOT / "Frontend" / ".env.local.example") == set()
 
@@ -230,11 +234,18 @@ def test_no_fixed_render_host_is_written_into_the_repo():
     assert hits == []
 
 
-def test_blueprint_leaves_the_backend_url_to_the_dashboard():
-    blueprint = (ROOT / "render.yaml").read_text(encoding="utf-8")
-    entry = re.search(r"- key: BACKEND_URL\n(\s+)(\w+:.*)", blueprint)
-    assert entry is not None and entry.group(2).strip() == "sync: false"
-    assert not re.search(r"^\s*fromService:", blueprint, re.MULTILINE)
+def test_vercel_projects_run_next_to_each_other_and_the_api_entrypoint_exists():
+    # Two Vercel projects from this repo: Root Directory "Backend" (FastAPI) and "Frontend" (Next.js).
+    api = json.loads((ROOT / "Backend" / "vercel.json").read_text(encoding="utf-8"))
+    web = json.loads((ROOT / "Frontend" / "vercel.json").read_text(encoding="utf-8"))
+    # Same region, so the UI's server-side call to the API stays short; Neon's database goes in Singapore too.
+    assert api["regions"] == web["regions"] == ["sin1"]
+    # Vercel loads `app` from the file the functions entry names, and installs from the requirements next to it.
+    assert list(api["functions"]) == ["main.py"]
+    assert re.search(r"^app = ", (ROOT / "Backend" / "main.py").read_text(encoding="utf-8"), re.MULTILINE)
+    assert "fastapi" in requirement_names(ROOT / "Backend" / "requirements.txt")
+    # Vercel's Python runtime starts at 3.12; the lock, CI and Docker use the same version.
+    assert (ROOT / "Backend" / ".python-version").read_text(encoding="utf-8").strip() == "3.12"
 
 
 def test_smoke_script_needs_an_explicit_url():

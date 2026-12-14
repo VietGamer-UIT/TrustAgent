@@ -15,3 +15,10 @@ def test_llm_needs_flag_and_key():
     assert not Settings(_env_file=None, trustagent_llm_extraction=False, gemini_api_key="k").llm_enabled
     assert not Settings(_env_file=None, trustagent_llm_extraction=True, gemini_api_key="").llm_enabled
     assert Settings(_env_file=None, trustagent_llm_extraction=True, gemini_api_key="k").llm_enabled
+
+
+def test_vercel_marks_the_settings_serverless(monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    assert Settings(_env_file=None).serverless
+    monkeypatch.delenv("VERCEL")
+    assert not Settings(_env_file=None).serverless
