@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from api import b2b, facts, forensics
+from api import b2b, facts, forensics, rules
 from api.security import SecurityMiddleware, parse_api_keys
 from forensics.config import Settings, get_settings
 from forensics.database.session import Database
@@ -67,6 +67,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(facts.router)
     app.include_router(b2b.router)
     app.include_router(forensics.router)
+    app.include_router(rules.router)
     if settings.enable_legacy_document_flow:
         from legacy.routes import router as legacy_router
 

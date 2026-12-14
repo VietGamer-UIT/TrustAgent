@@ -136,11 +136,25 @@ class VerifyFactsRequest(BaseModel):
     )
 
 
+class CheckOutcome(BaseModel):
+    rule: str
+    title: str
+    legal_reference: str
+    scenario: str
+    outcome: Literal["violated", "satisfied", "not_applicable", "undetermined"] = Field(
+        description="violated: vi phạm; satisfied: đáp ứng; not_applicable: không áp dụng; undetermined: thiếu dữ kiện"
+    )
+    missing: list[str] = Field(default_factory=list, description="Dữ kiện còn thiếu để kết luận quy tắc này")
+
+
 class _ResultBase(BaseModel):
     audit_id: str
     scenario: str
     violations: list[Violation]
     missing_facts: list[MissingFact] = Field(description="Dữ kiện còn thiếu để kết luận")
+    checks: list[CheckOutcome] = Field(
+        default_factory=list, description="Kết quả từng quy tắc của các lĩnh vực đã đối chiếu"
+    )
     explanation: str = Field(description="Giải thích tiếng Việt theo mẫu cố định, luôn kèm lưu ý hỗ trợ quyết định")
     extraction_mode: Literal["keyword", "llm"]
     confidence: float = Field(

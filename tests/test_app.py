@@ -32,6 +32,7 @@ def test_audit_returns_schema_without_llm_key(client):
         "is_compliant",
         "violations",
         "missing_facts",
+        "checks",
         "explanation",
         "extraction_mode",
         "confidence",

@@ -11,6 +11,19 @@ from api.deps import get_repo
 from api.schemas import AnyStatus, AuditListResponse, AuditRecord
 from forensics.database.repository import AuditRepository
 
+MAX_IDS = 100
+
+
+def _parse_ids(raw: str) -> list[str]:
+    parts = [p.strip() for p in raw.split(",") if p.strip()]
+    if len(parts) > MAX_IDS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Tối đa {MAX_IDS} mã mỗi lần.")
+    try:
+        return list(dict.fromkeys(str(uuid.UUID(p)) for p in parts))
+    except ValueError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Mã bản ghi không hợp lệ.") from None
+
+
 router = APIRouter(prefix="/api/v1/forensics", tags=["forensics"])
 
 
@@ -29,9 +42,15 @@ async def list_audits(
     offset: int = Query(default=0, ge=0),
     scenario_type: str | None = Query(default=None),
     status_filter: Annotated[AnyStatus | None, Query(alias="status")] = None,
+    ids: str | None = Query(
+        default=None,
+        max_length=MAX_IDS * 37,
+        description="Chỉ lấy các bản ghi có mã trong danh sách (UUID, cách nhau bằng dấu phẩy, tối đa 100)",
+    ),
 ) -> AuditListResponse:
+    wanted = _parse_ids(ids) if ids is not None else None
     records, total = await repo.list_recent(
-        limit=limit, offset=offset, scenario_type=scenario_type, status=status_filter
+        limit=limit, offset=offset, scenario_type=scenario_type, status=status_filter, ids=wanted
     )
     return AuditListResponse(
         items=[AuditRecord.model_validate(r) for r in records], total=total, limit=limit, offset=offset
