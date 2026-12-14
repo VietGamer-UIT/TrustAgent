@@ -177,6 +177,9 @@ await check('the result copies, makes a PDF and a text file, and goes back to th
   const pdf = await download(() => page.getByRole('button', { name: 'Tải file PDF' }).click())
   expect(/^ket-qua-trustagent-\d{4}-\d{2}-\d{2}\.pdf$/.test(pdf.name), `PDF named ${pdf.name}`)
   expect(pdf.bytes.subarray(0, 5).toString() === '%PDF-' && pdf.bytes.length > 2000, 'the PDF is not a PDF')
+  // the text layer: each line is written as UTF-16 hex, so the words can be selected and copied
+  const hex = (t) => [...t].map((c) => c.charCodeAt(0).toString(16).padStart(4, '0')).join('')
+  expect(pdf.bytes.toString('latin1').includes(hex('Có vi phạm')), 'the PDF has no selectable text')
   const txt = await download(() => page.getByRole('button', { name: 'Tải file văn bản' }).click())
   expect(/^ket-qua-trustagent-\d{4}-\d{2}-\d{2}\.txt$/.test(txt.name), `text file named ${txt.name}`)
   expect(txt.bytes.toString('utf8').includes('Có vi phạm'), 'the text file has no result')

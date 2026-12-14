@@ -451,7 +451,7 @@ A question box for the rules, opened from a button in the bottom right corner on
 - File names: `nhat-ky-trustagent-2026-12-11.xlsx`, `ket-qua-trustagent-2026-12-11.pdf`, same pattern for .txt.
 - "Sao chép kết quả" copies the same text as the .txt file.
 - No CSV.
-- Built without libraries today: `lib/export/xlsx.ts` writes the workbook itself (styles, frozen header, autofilter), and `lib/export/pdf.ts` draws each A4 page on a canvas, so PDF text is not selectable yet. Selectable text needs a PDF library with embedded Vietnamese fonts; that is an open item (18).
+- Built without libraries today: `lib/export/xlsx.ts` writes the workbook itself (styles, frozen header, autofilter), and `lib/export/pdf.ts` draws each A4 page on a canvas with the page's own fonts. Every line is also written over the picture as invisible text (a glyph-less font with a ToUnicode map, as in a scanned PDF with OCR), so the text can be selected, searched and copied; `scripts/check-pdf.mjs` reads it back with pdftotext.
 - Exports run in the browser, so they cost no server time.
 
 ## 12. Words
@@ -634,11 +634,10 @@ Report each gate as PASS, FAIL, BLOCKED or NOT RUN, with its evidence.
 
 ## 18. Open items
 
-Done in the first build: `GET /api/v1/rules`, short area names, the trial switches (`PUBLIC_TRIAL`, per-address limit, ids-only log), brand files and favicon, Hỏi TrustAgent in the browser, Archivo and Source Serif 4, and the new labels.
+Done in the first build: `GET /api/v1/rules`, short area names, the trial switches (`PUBLIC_TRIAL`, per-address limit, ids-only log), brand files and favicon, Hỏi TrustAgent in the browser, Archivo and Source Serif 4, the new labels, and selectable PDF text.
 
 | Item | Owner | Needed for |
 |---|---|---|
-| Selectable PDF text: a PDF library with embedded Vietnamese fonts in place of the canvas pages | Frontend | Exports (11) |
 | Social preview image set in the GitHub repository settings | Việt | GitHub |
 | `app/opengraph-image.png`, once pages are public (crawlers cannot pass basic auth) | Frontend | Sharing |
 
