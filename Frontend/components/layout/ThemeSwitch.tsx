@@ -20,12 +20,15 @@ function apply(t: Theme) {
 export const THEME_SCRIPT = `(function(){try{var t=localStorage.getItem('ta-theme')||'system';var d=t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.theme=d?'dark':'light'}catch(e){}})()`
 
 export function ThemeSwitch() {
-  const [theme, setTheme] = useState<Theme>('system')
+  // null until the saved choice is read: applying 'system' first would flash the other theme over the one
+  // THEME_SCRIPT already set.
+  const [theme, setTheme] = useState<Theme | null>(null)
   useEffect(() => {
     const saved = store.get('ta-theme')
     setTheme(saved === 'light' || saved === 'dark' ? saved : 'system')
   }, [])
   useEffect(() => {
+    if (!theme) return
     apply(theme)
     if (theme !== 'system') return
     const mq = matchMedia('(prefers-color-scheme: dark)')
@@ -40,7 +43,7 @@ export function ThemeSwitch() {
   const keys = (e: KeyboardEvent) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
     e.preventDefault()
-    const i = ORDER.findIndex(([t]) => t === theme)
+    const i = ORDER.findIndex(([t]) => t === (theme ?? 'system'))
     const next = ORDER[(i + (e.key === 'ArrowRight' ? 1 : 2)) % 3][0]
     choose(next)
     ;(e.currentTarget.querySelector(`[data-t="${next}"]`) as HTMLElement | null)?.focus()
@@ -56,7 +59,7 @@ export function ThemeSwitch() {
           title={label}
           aria-label={label}
           aria-checked={theme === t}
-          tabIndex={theme === t ? 0 : -1}
+          tabIndex={(theme ?? 'system') === t ? 0 : -1}
           onClick={() => choose(t)}
         >
           <Icon name={icon} />

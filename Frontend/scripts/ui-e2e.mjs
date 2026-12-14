@@ -452,6 +452,8 @@ await check('the tabs, the brand link and the theme switch work, and the theme i
   expect((await page.locator('html').getAttribute('data-theme')) === 'dark', 'dark theme not applied')
   await page.reload()
   expect((await page.locator('html').getAttribute('data-theme')) === 'dark', 'dark theme not kept after reload')
+  await page.getByRole('radio', { name: 'Tối', checked: true }).waitFor()
+  expect((await page.locator('html').getAttribute('data-theme')) === 'dark', 'dark theme lost once the page is ready')
   await page.getByRole('radio', { name: 'Sáng' }).click()
   expect((await page.locator('html').getAttribute('data-theme')) === 'light', 'light theme not applied')
   for (const link of await page.locator('a[target=_blank]').all())
