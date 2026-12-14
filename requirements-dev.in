@@ -1,6 +1,6 @@
-# Dev/CI tools. Install together with requirements.txt. Compile with:
-#   uv pip compile requirements-dev.in -o requirements-dev.txt --python-version 3.11
--c requirements.txt
+# Dev/CI tools. Install together with Backend/requirements.txt. Compile with:
+#   uv pip compile requirements-dev.in -o requirements-dev.txt --python-version 3.12 --universal
+-c Backend/requirements.txt
 pytest
 pytest-asyncio
 httpx

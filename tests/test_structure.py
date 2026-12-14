@@ -47,7 +47,7 @@ def test_no_runtime_module_imports_the_old_gemini_sdk():
         or "generativeai" in p.read_text(encoding="utf-8")
     ]
     assert offenders == []
-    for req in ("requirements.txt", "requirements-dev.txt"):
+    for req in ("Backend/requirements.txt", "requirements-dev.txt"):
         assert "google-generativeai" not in requirement_names(ROOT / req)
 
 
@@ -76,7 +76,7 @@ def requirement_names(path: Path) -> set[str]:
 
 
 def test_runtime_requirements_stay_lean():
-    assert requirement_names(ROOT / "requirements.txt") & RUNTIME_DENYLIST == set()
+    assert requirement_names(ROOT / "Backend/requirements.txt") & RUNTIME_DENYLIST == set()
 
 
 COMPETITION_PATH = re.compile(

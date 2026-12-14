@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import asdict
-from typing import Annotated, TypeVar
+from typing import Annotated
 
 import anyio.to_thread
 from fastapi import Depends, HTTPException, Request, status
@@ -16,8 +16,6 @@ from forensics.database.repository import AuditRepository, ExtractionRepository
 from forensics.factsheet import as_record, summary
 from forensics.pipeline import AuditPipeline
 from forensics.privacy import redact_pii
-
-T = TypeVar("T")
 
 
 def get_tenant(request: Request) -> str:
@@ -43,7 +41,7 @@ def get_extractions(request: Request, session: Annotated[AsyncSession, Depends(g
     return ExtractionRepository(session, get_tenant(request))
 
 
-async def run_blocking(request: Request, fn: Callable[..., T], *args: object) -> T:
+async def run_blocking[T](request: Request, fn: Callable[..., T], *args: object) -> T:
     """Run blocking work (Z3, LLM calls) in a worker thread under the request deadline."""
     timeout = request.app.state.settings.request_timeout_s
     try:

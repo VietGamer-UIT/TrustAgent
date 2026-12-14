@@ -129,7 +129,7 @@ def step_smoke_and_pip_check() -> None:
     with tempfile.TemporaryDirectory(prefix="ta-smoke-", ignore_cleanup_errors=True) as tmp:
         venv = Path(tmp) / "venv"
         if uv:
-            created = run([uv, "venv", "--quiet", "--python", "3.11", str(venv)]) == 0
+            created = run([uv, "venv", "--quiet", "--python", "3.12", str(venv)]) == 0
         else:
             created = run([PY, "-m", "venv", str(venv)]) == 0
         vpy = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -138,11 +138,13 @@ def step_smoke_and_pip_check() -> None:
             record("pip check", "NOT RUN", "no clean venv")
             return
         if uv:
-            installed = run([uv, "pip", "install", "--quiet", "--python", str(vpy), "-r", "requirements.txt"]) == 0
+            installed = (
+                run([uv, "pip", "install", "--quiet", "--python", str(vpy), "-r", "Backend/requirements.txt"]) == 0
+            )
             check = [uv, "pip", "check", "--python", str(vpy)]
         else:
             run([str(vpy), "-m", "pip", "install", "--quiet", "--upgrade", "pip"])
-            installed = run([str(vpy), "-m", "pip", "install", "--quiet", "-r", "requirements.txt"]) == 0
+            installed = run([str(vpy), "-m", "pip", "install", "--quiet", "-r", "Backend/requirements.txt"]) == 0
             check = [str(vpy), "-m", "pip", "check"]
         if not installed:
             record("smoke", "FAIL", "pip install failed")
