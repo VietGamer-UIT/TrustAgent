@@ -92,9 +92,11 @@ Thử tải với 1.000 người cùng lúc:
 
 3. Xong thì xóa phần `loadtest:...` khỏi `TRUSTAGENT_API_KEYS` và Redeploy.
 
-Mỗi người ảo làm đúng những gì giao diện làm cho một lần kiểm tra: tải danh sách quy định, đọc dữ kiện, xác nhận, mở bản ghi. Script in thời gian phản hồi theo phân vị cho từng bước, số mã trạng thái và tỉ lệ lỗi, và trả mã thoát 1 khi quá 1% lần kiểm tra thất bại. Chạy từ máy mình thì toàn bộ request đi từ một địa chỉ, nên nhắm thẳng vào API như trên chứ đừng nhắm vào giao diện.
+Mỗi người ảo làm đúng những gì giao diện làm cho một lần kiểm tra: tải danh sách quy định, đọc dữ kiện, xác nhận, mở bản ghi. Script in thời gian phản hồi theo phân vị cho từng bước, số mã trạng thái và tỉ lệ lỗi, và trả mã thoát 1 khi quá 1% lần kiểm tra thất bại. Chạy từ máy mình thì toàn bộ request đi từ một địa chỉ, nên nếu nhắm vào giao diện thì phải tạm nâng giới hạn ghi của giao diện như dưới đây.
 
-Kết quả đo duy nhất hiện có là ở máy phát triển, không phải trên Vercel: một tiến trình API trên máy 4 lõi, Postgres chạy cùng máy, 1.000 người bắt đầu trong 10 giây. 997 lần kiểm tra xong, 3 lần mất kết nối ở phía client, máy chủ không ghi lỗi nào. Một lần kiểm tra trọn vẹn mất 27,5 giây ở trung vị và 33,3 giây ở phân vị 95, vì mọi request xếp hàng chờ một tiến trình. Thời gian CPU trung bình khoảng 35 ms cho một lần kiểm tra. Trên Vercel mỗi request có instance riêng nên con số thời gian sẽ khác; hãy ghi lại kết quả chạy trên địa chỉ thật.
+Cũng có thể chạy qua giao diện mà không cần key: tạm đặt `UI_WRITES_PER_MINUTE=100000` trong project giao diện và Redeploy, chạy script với địa chỉ giao diện, xong đặt lại 20 và Redeploy.
+
+Kết quả trên Vercel ngày 15/12/2026, chạy qua giao diện từ một máy ở nhà, 1.000 người bắt đầu trong 10 giây: cả 1.000 lần kiểm tra xong với mã 200, không lỗi mạng, hết 88,8 giây (11,3 lần mỗi giây). Một lần kiểm tra trọn vẹn mất 65,8 giây ở trung vị và 82,6 giây ở phân vị 95. Ở máy phát triển (một tiến trình API trên máy 4 lõi, Postgres cùng máy), cùng bài thử xong 997 trên 1.000 lần, trung vị 27,5 giây và phân vị 95 là 33,3 giây; thời gian CPU trung bình khoảng 35 ms cho một lần kiểm tra.
 
 ## Hạn mức miễn phí
 

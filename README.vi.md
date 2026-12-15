@@ -4,6 +4,8 @@ TrustAgent giúp doanh nghiệp nhỏ kiểm tra nhanh một hoạt động có 
 
 ![Bước xác nhận: mô tả với những chữ máy dựa vào được tô vàng, bên cạnh mỗi dữ kiện một câu hỏi; máy đoán "Có" cho câu "Đã áp dụng biện pháp bảo mật chưa?" từ đoạn "mã hóa đã bị xóa từ tháng trước", và mọi dự đoán chờ người dùng giữ hoặc sửa](docs/screenshots/04-erased-before-desktop.png)
 
+Dùng thử: https://trustagent-vn.vercel.app
+
 Tác giả: Đoàn Hoàng Việt. English: [README.md](README.md).
 
 ## Kiểm tra được gì
@@ -74,7 +76,7 @@ Danh sách đầy đủ các API nằm ở [docs/API.md](docs/API.md).
 
 Cả hai phần chạy trên gói Hobby miễn phí của Vercel, thành hai project lấy từ cùng repo này: project có Root Directory `Backend` cho API và project có Root Directory `Frontend` cho giao diện. Function của Vercel không giữ file giữa các request, nên nhật ký nằm trong một cơ sở dữ liệu Postgres miễn phí của Neon; trên Vercel, API không chịu khởi động với SQLite. Các bước làm, biến môi trường của từng project và chuyện gì xảy ra khi hết hạn mức miễn phí nằm ở [docs/DEPLOY.md](docs/DEPLOY.md).
 
-`scripts/load_test.py` cho nhiều người chạy kiểm tra hai bước cùng lúc (tải danh sách quy định, đọc dữ kiện, xác nhận, mở bản ghi) rồi in thời gian phản hồi theo phân vị và các mã trạng thái. Tôi đã chạy 1.000 người bắt đầu trong vòng 10 giây, gọi vào một tiến trình API trên máy 4 lõi với Postgres chạy cùng máy: 997 lần kiểm tra xong, 3 lần mất kết nối ở phía client, máy chủ không ghi lỗi nào. Một lần kiểm tra trọn vẹn mất 27,5 giây ở trung vị, vì mọi request phải xếp hàng chờ một tiến trình đó. Trên Vercel mỗi request có instance function riêng, nên các con số này không dự báo được bản deploy; sau khi deploy hãy chạy lại script với địa chỉ thật.
+`scripts/load_test.py` cho nhiều người chạy kiểm tra hai bước cùng lúc (tải danh sách quy định, đọc dữ kiện, xác nhận, mở bản ghi) rồi in thời gian phản hồi theo phân vị và các mã trạng thái. Ngày 15/12/2026 tôi chạy script từ một máy tính ở nhà vào bản đã deploy tại https://trustagent-vn.vercel.app (giao diện, API và Neon Postgres đều dùng gói miễn phí), với 1.000 người bắt đầu trong vòng 10 giây và giới hạn ghi theo địa chỉ của giao diện được nâng tạm cho lần chạy. Cả 1.000 lần kiểm tra đều xong với mã 200, không có lỗi mạng, hết 88,8 giây (11,3 lần kiểm tra mỗi giây). Một lần kiểm tra trọn vẹn mất 65,8 giây ở trung vị và 82,6 giây ở phân vị 95. Mọi request đi từ một máy và qua proxy của giao diện, nên thời gian này gồm cả giới hạn của chính máy chạy thử; tôi chưa đo phần chờ còn lại nằm ở Vercel hay ở cơ sở dữ liệu. Để so sánh, một tiến trình API trên máy 4 lõi với Postgres chạy cùng máy xong 997 trên 1.000 lần kiểm tra (3 lần mất kết nối ở phía client), trung vị 27,5 giây.
 
 ## Độ chính xác khi đọc mô tả
 
