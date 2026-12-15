@@ -4,6 +4,8 @@ TrustAgent reads a short Vietnamese description of a business activity, such as 
 
 ![The confirm step: the description with the words the machine relied on highlighted, beside one question per fact; the machine guessed "yes" for "security measures applied?" from "mã hóa đã bị xóa từ tháng trước", and every guess waits for the person to keep or change it](docs/screenshots/04-erased-before-desktop.png)
 
+Try it: https://trustagent-vn.vercel.app
+
 Author: Đoàn Hoàng Việt. Tiếng Việt: [README.vi.md](README.vi.md).
 
 ## What it checks
@@ -101,7 +103,7 @@ The full API reference is [docs/API.md](docs/API.md), generated from the OpenAPI
 
 Both halves run on Vercel's free Hobby plan, as two Vercel projects built from this repo: one with Root Directory `Backend` for the API and one with `Frontend` for the web UI. Vercel functions keep no files between requests, so the audit log lives in a free Neon Postgres database. On Vercel the API refuses to start with SQLite. The steps, the variables each project needs and what happens when a free limit runs out are in [docs/DEPLOY.md](docs/DEPLOY.md), in Vietnamese.
 
-`scripts/load_test.py` runs the two-step check for many people at once (rule list, extract, verify, log entry) and prints latency percentiles and status codes. I ran it with 1,000 people started within 10 seconds against one API process on a 4-core machine with a local Postgres: 997 checks finished, 3 lost their connection on the client side, and the server logged no error. A full check took 27.5 seconds at the median, because every request waited for that one process. On Vercel each request gets its own function instance, so these numbers do not predict the deployed site; run the script against it after deploying.
+`scripts/load_test.py` runs the two-step check for many people at once (rule list, extract, verify, log entry) and prints latency percentiles and status codes. On 15 December 2026 I ran it from one home computer against the deployed site at https://trustagent-vn.vercel.app (web UI, API and Neon Postgres all on free plans), with 1,000 people started within 10 seconds and the UI's per-address write limit raised for the run. All 1,000 checks finished with status 200 and no network error, in 88.8 seconds overall (11.3 checks a second). A full check took 65.8 seconds at the median and 82.6 seconds at the 95th percentile. Every request came from that one computer and went through the UI's proxy, so these times include the client's own limits, and I have not measured how the rest of the wait splits between Vercel and the database. For comparison, one API process on a 4-core machine with a local Postgres finished 997 of the 1,000 checks (3 lost their connection on the client side) with a median of 27.5 seconds.
 
 ## How well it reads Vietnamese
 
