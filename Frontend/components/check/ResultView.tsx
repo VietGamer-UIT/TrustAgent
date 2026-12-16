@@ -7,6 +7,8 @@ import { byRule, countLine, questions, resultBlocks, resultLines, type CheckResu
 import { useToast } from '@/components/ui/Toast'
 import { OUTCOME, STATUS_LABELS, STATUS_POSE, STATUS_TONE, formatValue } from '@/lib/labels'
 import { pdfDoc } from '@/lib/export/pdf'
+import { FEEDBACK_PATH } from '@/lib/feedback'
+import { useFeedback } from '@/lib/feedback-context'
 import { saveFile, stamp, textFile } from '@/lib/export/save'
 import { Kw, Tokens } from '@/lib/highlight'
 
@@ -38,6 +40,7 @@ interface Props {
 }
 
 export function ResultView({ result, headingRef, onFix, onNew, fixing }: Props) {
+  const feedback = useFeedback()
   const toast = useToast()
   const [making, setMaking] = useState(false)
   const v = result.verdict
@@ -201,6 +204,11 @@ export function ResultView({ result, headingRef, onFix, onNew, fixing }: Props) 
           <Icon name="down" />
           Tải file văn bản
         </button>
+        {feedback && (
+          <a className="btn" href={FEEDBACK_PATH} target="_blank" rel="noopener noreferrer">
+            Góp ý cho TrustAgent
+          </a>
+        )}
         <p className="fine">
           Kết quả dựa trên những gì bạn đã xác nhận và các quy định TrustAgent đang kiểm. Với việc quan trọng, hãy hỏi thêm
           luật sư.

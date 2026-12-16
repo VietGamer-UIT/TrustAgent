@@ -6,6 +6,8 @@ TrustAgent reads a short Vietnamese description of a business activity, such as 
 
 Try it: https://trustagent-vn.vercel.app
 
+The site is in Vietnamese. On a first visit, pick one of the examples under the text box (the contract penalty one is the shortest), answer the questions on the fact review step and read the conclusion. One check takes about two minutes. Please don't paste real company or client details: the trial needs no sign-in, and the description (with emails, phone numbers, ID and bank account numbers removed) is stored in the log. The Góp ý (feedback) button on the result page opens a short form for reporting a misread fact or anything unclear.
+
 Author: Đoàn Hoàng Việt. Tiếng Việt: [README.vi.md](README.vi.md).
 
 ## What it checks
