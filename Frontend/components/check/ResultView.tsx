@@ -7,6 +7,7 @@ import { byRule, countLine, questions, resultBlocks, resultLines, type CheckResu
 import { useToast } from '@/components/ui/Toast'
 import { OUTCOME, STATUS_LABELS, STATUS_POSE, STATUS_TONE, formatValue } from '@/lib/labels'
 import { pdfDoc } from '@/lib/export/pdf'
+import { FEEDBACK_URL } from '@/lib/feedback'
 import { saveFile, stamp, textFile } from '@/lib/export/save'
 import { Kw, Tokens } from '@/lib/highlight'
 
@@ -201,6 +202,11 @@ export function ResultView({ result, headingRef, onFix, onNew, fixing }: Props) 
           <Icon name="down" />
           Tải file văn bản
         </button>
+        {FEEDBACK_URL && (
+          <a className="btn" href={FEEDBACK_URL} target="_blank" rel="noopener noreferrer">
+            Góp ý cho TrustAgent
+          </a>
+        )}
         <p className="fine">
           Kết quả dựa trên những gì bạn đã xác nhận và các quy định TrustAgent đang kiểm. Với việc quan trọng, hãy hỏi thêm
           luật sư.

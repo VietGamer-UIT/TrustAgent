@@ -1,6 +1,7 @@
 import Link from 'next/link'
 
 import { Icon, Mascot } from '@/components/brand/Mascot'
+import { FEEDBACK_URL } from '@/lib/feedback'
 
 const CONTACT: [string, string, string][] = [
   ['https://viet-gamer.vercel.app', 'web', 'Portfolio'],
@@ -30,6 +31,12 @@ export function SiteFooter() {
                 {label}
               </a>
             ))}
+            {FEEDBACK_URL && (
+              <a href={FEEDBACK_URL} target="_blank" rel="noopener noreferrer">
+                <Icon name="mail" />
+                Góp ý
+              </a>
+            )}
           </nav>
         </div>
         <div className="copy">
