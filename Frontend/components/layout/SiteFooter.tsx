@@ -10,6 +10,10 @@ const CONTACT: [string, string, string][] = [
   ['mailto:skyvdygaming@gmail.com', 'mail', 'skyvdygaming@gmail.com'],
 ]
 
+// Every page is rendered per request (app/layout.tsx), so the year turns over without a deploy.
+// The server runs in UTC; the year follows Vietnam.
+const YEAR = new Intl.DateTimeFormat('en', { year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' })
+
 export function SiteFooter() {
   return (
     <footer className="foot">
@@ -33,7 +37,7 @@ export function SiteFooter() {
           </nav>
         </div>
         <div className="copy">
-          <span>© 2026 Đoàn Hoàng Việt (Việt Gamer)</span>
+          <span>© {YEAR.format(new Date())} Đoàn Hoàng Việt (Việt Gamer)</span>
           <span>Kết quả chỉ mang tính tham khảo, không thay cho tư vấn pháp lý.</span>
         </div>
       </div>
