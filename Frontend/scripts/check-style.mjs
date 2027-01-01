@@ -1,6 +1,7 @@
 // The look DESIGN.md fixes. Run: node scripts/check-style.mjs
 // Colours come from the tokens in app/globals.css (hex only there, in tailwind.config.js and in the export files),
 // nothing is set in capitals, and text tokens keep WCAG AA contrast (4.5:1) on paper and on their washes, both themes.
+// A copyright line never has a fixed year.
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
@@ -19,6 +20,7 @@ for (const path of ['app', 'components', 'lib'].flatMap((d) => files(join(root, 
   const rel = relative(root, path)
   const text = readFileSync(path, 'utf8')
   expect(!/uppercase|toUpperCase\(\)/.test(text), `${rel} sets text in capitals`)
+  expect(!/(?:©|&copy;)[^\n{]*\b20\d\d\b/.test(text), `${rel} has a fixed year in a copyright line; use the current year`)
   if (!hexAllowed(rel)) {
     const hex = text.replace(/['"`]#[a-z][\w-]*['"`]|href="#[\w-]+"|#(?:main|b-|i-)[\w-]*/gi, '').match(HEX)
     expect(!hex, `${rel} has hex colours (${hex?.slice(0, 3).join(', ')}); use a token from app/globals.css`)
