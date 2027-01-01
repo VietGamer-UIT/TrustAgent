@@ -6,6 +6,8 @@ TrustAgent giúp doanh nghiệp nhỏ kiểm tra nhanh một hoạt động có 
 
 Dùng thử: https://trustagent-vn.vercel.app
 
+Lần đầu dùng, bấm một ví dụ có sẵn dưới ô mô tả (phạt hợp đồng là ví dụ ngắn nhất), trả lời các câu hỏi ở bước rà dữ kiện rồi xem kết luận. Một lần kiểm tra mất khoảng hai phút. Sau đó bạn có thể thử với một tình huống của chính mình, nhưng đừng dán thông tin thật của công ty hay khách hàng: trang dùng thử không cần đăng nhập, và mô tả (sau khi đã che email, số điện thoại, CCCD, số tài khoản) được lưu vào nhật ký. Nút Góp ý ở trang kết quả mở một form ngắn để báo chỗ đọc sai hoặc khó hiểu.
+
 Tác giả: Đoàn Hoàng Việt. English: [README.md](README.md).
 
 ## Kiểm tra được gì

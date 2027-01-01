@@ -9,6 +9,8 @@ import { AskPanel } from '@/components/ask/AskPanel'
 import { Sprite } from '@/components/brand/Sprite'
 import { AppShell } from '@/components/layout/AppShell'
 import { SiteFooter } from '@/components/layout/SiteFooter'
+import { feedbackUrl } from '@/lib/feedback'
+import { FeedbackProvider } from '@/lib/feedback-context'
 import { THEME_SCRIPT } from '@/components/layout/ThemeSwitch'
 import { ToastProvider } from '@/components/ui/Toast'
 import { CurrentResultProvider } from '@/lib/current-result'
@@ -45,9 +47,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <ToastProvider>
           <RulesProvider>
             <CurrentResultProvider>
-              <AppShell>{children}</AppShell>
-              <SiteFooter />
-              <AskPanel />
+              <FeedbackProvider on={feedbackUrl() !== null}>
+                <AppShell>{children}</AppShell>
+                <SiteFooter />
+                <AskPanel />
+              </FeedbackProvider>
             </CurrentResultProvider>
           </RulesProvider>
         </ToastProvider>
